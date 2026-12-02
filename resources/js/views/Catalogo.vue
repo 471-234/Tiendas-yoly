@@ -1,0 +1,474 @@
+<script setup>
+import { ref, computed, onMounted } from 'vue';
+import axios from 'axios';
+import { usuario, token, cerrarSesion, obtenerUsuario, limpiarSesion } from '../Services/auth.js';
+import {
+    Store, Search, ShoppingBag, Menu, X,
+    UserRound, ChevronRight, LogIn, LogOut, UserRoundPlus, LayoutDashboard
+} from 'lucide-vue-next';
+
+const cuentaAbierta = ref(false);
+const cerrandoSesion = ref(false);
+const errorCuenta = ref('');
+
+const salir = async () => {
+    cerrandoSesion.value = true;
+    errorCuenta.value = '';
+    try {
+        await cerrarSesion();
+        cuentaAbierta.value = false;
+    } catch (err) {
+        errorCuenta.value = 'No se pudo cerrar sesión. Intenta nuevamente.';
+    } finally {
+        cerrandoSesion.value = false;
+    }
+};
+
+const verificarSesion = async () => {
+    if (!token.value) return;
+    try {
+        await obtenerUsuario();
+    } catch (err) {
+        if (err.response?.status === 401) limpiarSesion();
+        else errorCuenta.value = 'No se pudo verificar la sesión.';
+    }
+};
+
+const busqueda = ref('');
+const categoriaActiva = ref('Todos');
+const categorias = ref([]);
+const productos = ref([]);
+const cargando = ref(true);
+const error = ref('');
+const menuAbierto = ref(false);
+const modalAbierto = ref(false);
+const productoSeleccionado = ref(null);
+const cargandoDetalle = ref(false);
+const errorDetalle = ref('');
+const imagenSeleccionada = ref(null);
+let solicitudDetalle = 0;
+
+const verProducto = async (producto) => {
+    const solicitud = ++solicitudDetalle;
+    modalAbierto.value = true;
+    cargandoDetalle.value = true;
+    errorDetalle.value = '';
+    productoSeleccionado.value = null;
+    imagenSeleccionada.value = null;
+    try {
+        const respuesta = await axios.get(`/api/productos/${producto.id}`);
+        if (solicitud !== solicitudDetalle) return;
+        productoSeleccionado.value = respuesta.data;
+        imagenSeleccionada.value = obtenerImagen(productoSeleccionado.value);
+    } catch (err) {
+        if (solicitud !== solicitudDetalle) return;
+        console.error(err);
+        errorDetalle.value = 'No se pudo consultar el producto.';
+    } finally {
+        if (solicitud === solicitudDetalle) cargandoDetalle.value = false;
+    }
+};
+
+const cerrarModal = () => {
+    solicitudDetalle++;
+    modalAbierto.value = false;
+    productoSeleccionado.value = null;
+    imagenSeleccionada.value = null;
+};
+
+const cargarCatalogo = async () => {
+    cargando.value = true;
+    error.value = '';
+
+    try {
+        const [respuestaProductos, respuestaCategorias] = await Promise.all([
+            axios.get('/api/productos'),
+            axios.get('/api/categorias')
+        ]);
+
+        productos.value = respuestaProductos.data;
+        categorias.value = respuestaCategorias.data.filter(
+            categoria => categoria.estado === true
+        );
+
+    } catch (err) {
+        console.error('Error al cargar el catálogo:', err);
+        error.value = 'No se pudo cargar el catálogo. Intenta nuevamente.';
+    } finally {
+        cargando.value = false;
+    }
+};
+
+const productosFiltrados = computed(() => {
+    return productos.value.filter(producto => {
+        const categoriaValida =
+            !producto.categoria || producto.categoria.estado === true;
+
+        const disponible = producto.estado === 'disponible';
+
+        const coincideCategoria =
+            categoriaActiva.value === 'Todos' ||
+            producto.categoria?.id === categoriaActiva.value;
+
+        const texto = busqueda.value.toLowerCase();
+
+        const coincideBusqueda =
+            producto.nombre.toLowerCase().includes(texto) ||
+            (producto.descripcion || '').toLowerCase().includes(texto);
+
+        return disponible &&
+            categoriaValida &&
+            coincideCategoria &&
+            coincideBusqueda;
+    });
+});
+
+const obtenerImagen = (producto) => {
+    const imagenes = producto.imagenes || [];
+
+    const principal = imagenes.find(
+        imagen => imagen.es_principal === true || imagen.es_principal === 1
+    );
+
+    const imagen = principal || imagenes[0];
+
+    return imagen?.ruta_imagen
+        ? `/storage/${imagen.ruta_imagen}`
+        : null;
+};
+
+onMounted(() => {
+    cargarCatalogo();
+    verificarSesion();
+});
+</script>
+
+<template>
+    <div class="min-h-screen bg-[#FFFAFD]">
+
+        <header class="bg-white shadow-sm sticky top-0 z-30">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4">
+
+                <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <div class="bg-pink-100 p-2 rounded-xl">
+                            <Store class="text-pink-600" :size="25" />
+                        </div>
+
+                        <div>
+                            <h1 class="font-bold text-xl text-gray-800">
+                                Tienda Yoly
+                            </h1>
+                            <p class="text-xs text-gray-400">
+                                Moda y mucho más
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <div v-if="cuentaAbierta" class="fixed inset-0 z-40"
+                            @click="cuentaAbierta = false" aria-hidden="true"></div>
+                        <div class="relative z-50" @keydown.esc="cuentaAbierta = false">
+                            <button type="button" @click="cuentaAbierta = !cuentaAbierta"
+                                :aria-expanded="cuentaAbierta" aria-label="Mi cuenta"
+                                class="flex items-center gap-2 p-2 text-pink-600 hover:bg-pink-50 rounded-xl">
+                                <UserRound :size="22" />
+                                <span v-if="usuario && token" class="hidden sm:inline text-sm font-medium">{{ usuario.name }}</span>
+                            </button>
+                            <div v-if="cuentaAbierta" class="absolute right-0 mt-2 w-64 max-w-[85vw] bg-white rounded-2xl shadow-xl border border-pink-100 p-3">
+                                <template v-if="usuario && token">
+                                    <div class="px-3 py-2 border-b border-pink-100 mb-2">
+                                        <p class="font-semibold text-gray-800 break-words">Hola, {{ usuario.name }}</p>
+                                        <p class="text-xs text-gray-500">{{ usuario.role === 'admin' ? 'Administradora' : 'Cliente' }}</p>
+                                    </div>
+                                    <RouterLink v-if="usuario.role === 'admin'" to="/inicio" @click="cuentaAbierta = false"
+                                        class="flex items-center gap-3 p-3 text-sm text-gray-700 hover:bg-pink-50 rounded-xl">
+                                        <LayoutDashboard :size="18" class="text-pink-500" /> Panel administrativo
+                                    </RouterLink>
+                                    <button type="button" @click="salir" :disabled="cerrandoSesion"
+                                        class="w-full flex items-center gap-3 p-3 text-sm text-red-600 hover:bg-red-50 rounded-xl disabled:opacity-50">
+                                        <LogOut :size="18" /> {{ cerrandoSesion ? 'Cerrando sesión...' : 'Cerrar sesión' }}
+                                    </button>
+                                </template>
+                                <template v-else>
+                                    <p class="font-semibold text-gray-800 px-3 py-2">Mi cuenta</p>
+                                    <RouterLink to="/login" @click="cuentaAbierta = false"
+                                        class="flex items-center gap-3 p-3 text-sm text-gray-700 hover:bg-pink-50 rounded-xl">
+                                        <LogIn :size="18" class="text-pink-500" /> Iniciar sesión
+                                    </RouterLink>
+                                    <RouterLink to="/registro" @click="cuentaAbierta = false"
+                                        class="flex items-center gap-3 p-3 text-sm text-gray-700 hover:bg-pink-50 rounded-xl">
+                                        <UserRoundPlus :size="18" class="text-pink-500" /> Crear cuenta
+                                    </RouterLink>
+                                    <button type="button" @click="cuentaAbierta = false" class="w-full text-left p-3 text-sm text-gray-500 hover:bg-pink-50 rounded-xl">Continuar como invitado</button>
+                                </template>
+                                <p v-if="errorCuenta" role="alert" class="text-xs text-red-600 p-2">{{ errorCuenta }}</p>
+                            </div>
+                        </div>
+
+                        <button
+                            @click="menuAbierto = !menuAbierto"
+                            class="md:hidden p-2 text-pink-600 bg-pink-50 rounded-xl"
+                            aria-label="Abrir menú"
+                        >
+                            <Menu v-if="!menuAbierto" :size="23" />
+                            <X v-else :size="23" />
+                        </button>
+                    </div>
+                </div>
+
+                <nav class="hidden md:flex gap-8 mt-5 text-sm text-gray-600">
+                    <a href="#" class="text-pink-600 font-semibold">Inicio</a>
+                    <a href="#catalogo" class="hover:text-pink-600">Catálogo</a>
+                    <a href="#categorias" class="hover:text-pink-600">Categorías</a>
+                </nav>
+
+                <nav v-if="menuAbierto" class="md:hidden pt-4 border-t mt-4 space-y-3">
+                    <a href="#" @click="menuAbierto = false" class="block text-pink-600 font-semibold">Inicio</a>
+                    <a href="#catalogo" @click="menuAbierto = false" class="block text-gray-600">Catálogo</a>
+                    <a href="#categorias" @click="menuAbierto = false" class="block text-gray-600">Categorías</a>
+                </nav>
+            </div>
+        </header>
+
+        <section class="px-4 py-12 sm:py-16 bg-gradient-to-r from-pink-100 to-purple-100">
+            <div class="max-w-7xl mx-auto">
+                <div class="max-w-2xl">
+                    <span class="text-pink-700 text-sm font-semibold">
+                        BIENVENIDA A TIENDA YOLY
+                    </span>
+
+                    <h2 class="text-3xl sm:text-5xl font-bold text-gray-800 mt-3 leading-tight">
+                        Encuentra lo que buscas en un solo lugar
+                    </h2>
+
+                    <p class="text-gray-600 mt-4 leading-relaxed">
+                        Explora nuestra selección de ropa, zapatos,
+                        carteras, perfumes y productos de cuidado personal.
+                    </p>
+
+                    <a href="#catalogo"
+                        class="inline-flex items-center gap-2 mt-7 bg-pink-500 hover:bg-pink-600 text-white px-6 py-3 rounded-xl font-semibold transition">
+                        Ver catálogo
+                        <ChevronRight :size="19" />
+                    </a>
+                </div>
+            </div>
+        </section>
+
+        <section id="categorias" class="max-w-7xl mx-auto px-4 sm:px-6 pt-10">
+            <h2 class="text-xl font-bold text-gray-800 mb-5">
+                Explora por categoría
+            </h2>
+
+            <div class="flex gap-3 overflow-x-auto pb-3">
+                <button
+                    @click="categoriaActiva = 'Todos'"
+                    class="whitespace-nowrap px-5 py-3 rounded-xl text-sm font-medium"
+                    :class="categoriaActiva === 'Todos'
+                        ? 'bg-pink-500 text-white'
+                        : 'bg-white text-gray-600 border border-pink-100'"
+                >
+                    Todos
+                </button>
+
+                <button
+                    v-for="categoria in categorias"
+                    :key="categoria.id"
+                    @click="categoriaActiva = categoria.id"
+                    class="whitespace-nowrap px-5 py-3 rounded-xl text-sm font-medium"
+                    :class="categoriaActiva === categoria.id
+                        ? 'bg-pink-500 text-white'
+                        : 'bg-white text-gray-600 border border-pink-100'"
+                >
+                    {{ categoria.nombre }}
+                </button>
+            </div>
+        </section>
+
+        <section id="catalogo" class="max-w-7xl mx-auto px-4 sm:px-6 py-10">
+
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+                <div>
+                    <h2 class="text-2xl font-bold text-gray-800">
+                        Nuestro catálogo
+                    </h2>
+                    <p class="text-sm text-gray-500 mt-1">
+                        Descubre nuestros productos
+                    </p>
+                </div>
+
+                <div class="flex items-center border border-pink-100 bg-white rounded-xl px-3">
+                    <Search class="text-pink-400" :size="20" />
+                    <input
+                        v-model="busqueda"
+                        type="search"
+                        placeholder="Buscar producto..."
+                        class="w-full sm:w-64 p-3 outline-none text-sm"
+                    />
+                </div>
+            </div>
+
+            <div v-if="cargando" class="text-center py-16 text-gray-500">
+                Cargando productos...
+            </div>
+
+            <div v-else-if="error" class="text-center py-12">
+                <p class="text-red-500">{{ error }}</p>
+                <button @click="cargarCatalogo"
+                    class="mt-4 bg-pink-500 text-white px-5 py-2 rounded-xl">
+                    Intentar nuevamente
+                </button>
+            </div>
+
+            <template v-else>
+                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+
+                    <article
+                        v-for="producto in productosFiltrados"
+                        :key="producto.id"
+                        class="bg-white rounded-2xl overflow-hidden shadow-sm border border-pink-50"
+                    >
+                        <div class="aspect-square bg-gradient-to-br from-pink-50 to-purple-50 flex items-center justify-center overflow-hidden">
+
+                            <img
+                                v-if="obtenerImagen(producto)"
+                                :src="obtenerImagen(producto)"
+                                :alt="producto.nombre"
+                                class="w-full h-full object-cover"
+                            />
+
+                            <ShoppingBag
+                                v-else
+                                :size="42"
+                                class="text-pink-300"
+                            />
+                        </div>
+
+                        <div class="p-3 sm:p-4">
+                            <span class="text-xs text-purple-500">
+                                {{ producto.categoria?.nombre || 'Sin categoría' }}
+                            </span>
+
+                            <h3 class="font-semibold text-gray-800 mt-1 text-sm sm:text-base">
+                                {{ producto.nombre }}
+                            </h3>
+
+                            <p class="text-xs text-gray-400 mt-1">
+                                {{ producto.condicion === 'nuevo' ? 'Nuevo' : 'Segunda mano' }}
+                            </p>
+
+                            <p class="text-pink-600 font-bold mt-3">
+                                L {{ Number(producto.precio).toFixed(2) }}
+                            </p>
+
+                            <p class="text-xs text-gray-400 mt-1">
+                                Disponible
+                            </p>
+
+                            <button
+                                @click="verProducto(producto)"
+                                class="w-full mt-3 bg-pink-50 hover:bg-pink-100 text-pink-700 py-2 rounded-lg text-xs sm:text-sm font-semibold"
+                            >
+                                Ver producto
+                            </button>
+                        </div>
+                    </article>
+
+                </div>
+
+                <div v-if="productosFiltrados.length === 0"
+                    class="text-center py-12 text-gray-500">
+                    No hay productos disponibles que coincidan con tu búsqueda.
+                </div>
+            </template>
+        </section>
+
+        <footer class="bg-white border-t border-pink-100 mt-10">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 text-center">
+                <h3 class="font-bold text-gray-800">Tienda Yoly</h3>
+
+                <p class="text-sm text-gray-500 mt-2">
+                    Compras y pedidos en La Ceiba, Honduras.
+                </p>
+
+                <p class="text-xs text-gray-400 mt-5">
+                    © 2026 Tienda Yoly. Todos los derechos reservados.
+                </p>
+            </div>
+        </footer>
+
+        <Teleport to="body">
+            <div v-if="modalAbierto" @click.self="cerrarModal"
+                class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                <div role="dialog" aria-modal="true" aria-label="Detalles del producto"
+                    class="bg-white rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-xl">
+                    <div class="flex items-center justify-between p-5 border-b border-pink-100">
+                        <h2 class="text-xl font-bold text-gray-800">Detalles del producto</h2>
+                        <button @click="cerrarModal" aria-label="Cerrar detalles"
+                            class="p-2 rounded-full hover:bg-pink-50 text-gray-500">
+                            <X :size="24" />
+                        </button>
+                    </div>
+                    <div v-if="cargandoDetalle" class="text-center py-16 text-gray-500">
+                        Cargando producto...
+                    </div>
+                    <div v-else-if="errorDetalle" class="text-center py-12 text-red-500">
+                        {{ errorDetalle }}
+                    </div>
+                    <div v-else-if="productoSeleccionado" class="grid grid-cols-1 md:grid-cols-2 gap-6 p-6">
+                        <div>
+                            <div class="aspect-square rounded-xl bg-pink-50 flex items-center justify-center overflow-hidden">
+                                <img v-if="imagenSeleccionada" :src="imagenSeleccionada"
+                                    :alt="productoSeleccionado.nombre" class="w-full h-full object-contain" />
+                                <div v-else class="text-center text-pink-300">
+                                    <ShoppingBag :size="65" class="mx-auto" />
+                                    <p class="text-sm mt-3">Sin fotografías</p>
+                                </div>
+                            </div>
+                            <div class="flex gap-2 mt-4 overflow-x-auto">
+                                <button v-for="imagen in productoSeleccionado.imagenes || []" :key="imagen.id"
+                                    @click="imagenSeleccionada = `/storage/${imagen.ruta_imagen}`"
+                                    class="w-16 h-16 shrink-0 rounded-lg overflow-hidden border border-pink-200 hover:border-pink-500">
+                                    <img :src="`/storage/${imagen.ruta_imagen}`" :alt="productoSeleccionado.nombre"
+                                        class="w-full h-full object-cover" />
+                                </button>
+                            </div>
+                        </div>
+                        <div>
+                            <span class="text-sm text-purple-500 font-medium">
+                                {{ productoSeleccionado.categoria?.nombre || 'Sin categoría' }}
+                            </span>
+                            <h2 class="text-3xl font-bold text-gray-800 mt-2">{{ productoSeleccionado.nombre }}</h2>
+                            <p class="text-3xl font-bold text-pink-600 mt-4">L {{ Number(productoSeleccionado.precio).toFixed(2) }}</p>
+                            <div class="mt-6">
+                                <h3 class="font-semibold text-gray-800">Descripción</h3>
+                                <p class="text-gray-600 mt-2 leading-relaxed">{{ productoSeleccionado.descripcion || 'Sin descripción disponible.' }}</p>
+                            </div>
+                            <div class="mt-6 space-y-3 text-sm">
+                                <div class="flex justify-between border-b pb-3">
+                                    <span class="text-gray-500">Condición</span>
+                                    <span class="font-medium">{{ productoSeleccionado.condicion === 'nuevo' ? 'Nuevo' : 'Segunda mano' }}</span>
+                                </div>
+                                <div class="flex justify-between border-b pb-3">
+                                    <span class="text-gray-500">Existencias</span>
+                                    <span class="font-medium">{{ productoSeleccionado.cantidad }} unidades</span>
+                                </div>
+                                <div class="flex justify-between border-b pb-3">
+                                    <span class="text-gray-500">Disponibilidad</span>
+                                    <span class="font-semibold" :class="productoSeleccionado.estado === 'disponible' && Number(productoSeleccionado.cantidad) > 0 ? 'text-green-600' : 'text-red-500'">
+                                        {{ productoSeleccionado.estado === 'disponible' && Number(productoSeleccionado.cantidad) > 0 ? 'Disponible' : 'No disponible' }}
+                                    </span>
+                                </div>
+                            </div>
+                            <button @click="cerrarModal" class="w-full mt-6 bg-pink-500 hover:bg-pink-600 text-white py-3 rounded-xl font-semibold transition">
+                                Continuar explorando
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </Teleport>
+
+    </div>
+</template>
