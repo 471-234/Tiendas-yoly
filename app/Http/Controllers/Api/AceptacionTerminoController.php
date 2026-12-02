@@ -46,7 +46,7 @@ class AceptacionTerminoController extends Controller
     // REGISTRAR ACEPTACIÓN
     public function store(Request $request)
     {
-        $usuario = $request->user();
+        $usuario = $request->user('sanctum');
 
         $datos = $request->validate([
             'pedido_id' => 'required|exists:pedidos,id',
@@ -78,6 +78,17 @@ class AceptacionTerminoController extends Controller
                 ], 403);
             }
         }
+        
+        //
+       // No permitir aceptar términos para pedidos cancelados o entregados.
+        if (in_array($pedido->estado, ['cancelado', 'entregado'])) {
+            return response()->json([
+                'message' => 'No se pueden aceptar términos para un pedido cancelado o entregado.'
+            ], 422);
+        }
+
+
+
 
         $existe = AceptacionTermino::where('pedido_id', $pedido->id)
             ->where('version_terminos', $datos['version_terminos'])

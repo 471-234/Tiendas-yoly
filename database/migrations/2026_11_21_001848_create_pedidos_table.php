@@ -24,6 +24,8 @@ return new class extends Migration
 
             $table->dateTime('fecha_pedido');
 
+            $table->date('fecha_entrega_prevista')->nullable();
+
             $table->decimal('total', 10, 2);
 
             $table->decimal('anticipo_requerido', 10, 2)

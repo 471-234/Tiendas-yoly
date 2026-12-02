@@ -17,6 +17,7 @@ class Pedido extends Model
         'codigo_seguimiento',
         'tipo_pedido',
         'fecha_pedido',
+        'fecha_entrega_prevista',
         'total',
         'anticipo_requerido',
         'estado',
@@ -28,6 +29,7 @@ class Pedido extends Model
         return [
             'fecha_pedido' => 'datetime',
             'total' => 'decimal:2',
+            'fecha_entrega_prevista' => 'date',
             'anticipo_requerido' => 'decimal:2',
         ];
     }

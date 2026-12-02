@@ -51,7 +51,8 @@ class PedidoController extends Controller
     // CREAR PEDIDO
     public function store(Request $request)
     {
-        $usuario = $request->user();
+        //Esto permite reconocer al usuario cuando envía un token y seguir admitiendo invitados cuando no lo envían.
+       $usuario = $request->user('sanctum');
 
         $datos = $request->validate([
             'tipo_pedido' => 'required|in:normal,personalizado',
@@ -106,80 +107,250 @@ class PedidoController extends Controller
         ], 201);
     }
 
-    // ACTUALIZAR ESTADO DEL PEDIDO (ADMIN)
-    public function actualizarEstado(Request $request, $id)
-    {
-        if ($request->user()?->role !== 'admin') {
-            return response()->json(['message' => 'No autorizado.'], 403);
-        }
 
-        $datos = $request->validate([
-            'estado' => 'required|in:pendiente_pago,anticipo_recibido,solicitado_proveedor,recibido_tienda,listo_entrega,entregado,cancelado',
-        ]);
 
-        $pedido = Pedido::findOrFail($id);
 
-        if ($pedido->estado === 'cancelado') {
-            return response()->json([
-                'message' => 'El pedido ya está cancelado.'
-            ], 422);
-        }
-
-        $pedido->estado = $datos['estado'];
-        $pedido->save();
-
+    
+// ACTUALIZAR ESTADO DEL PEDIDO (ADMIN)
+public function actualizarEstado(Request $request, $id)
+{
+    if ($request->user()?->role !== 'admin') {
         return response()->json([
-            'message' => 'Estado actualizado correctamente.',
-            'pedido' => $pedido
-        ]);
+            'message' => 'No autorizado.'
+        ], 403);
     }
 
-    // CANCELAR PEDIDO
-    public function cancelar(Request $request, $id)
+    $datos = $request->validate([
+        'estado' => 'required|in:pendiente_pago,anticipo_recibido,solicitado_proveedor,recibido_tienda,listo_entrega,entregado,cancelado',
+    ]);
+
+    $pedido = Pedido::findOrFail($id);
+
+    // No permitir modificar pedidos que ya finalizaron.
+    if (in_array($pedido->estado, ['entregado', 'cancelado'])) {
+        return response()->json([
+            'message' => 'No se puede modificar el estado de un pedido entregado o cancelado.'
+        ], 422);
+    }
+
+    // La cancelación debe realizarse mediante el método cancelar,
+    // que solicita el motivo de cancelación.
+    if ($datos['estado'] === 'cancelado') {
+        return response()->json([
+            'message' => 'Utilice la opción de cancelar pedido e indique el motivo.'
+        ], 422);
+    }
+
+    $pedido->estado = $datos['estado'];
+    $pedido->save();
+
+    return response()->json([
+        'message' => 'Estado actualizado correctamente.',
+        'pedido' => $pedido
+    ], 200);
+}
+
+    // CONSULTAR FECHA DE ENTREGA
+    public function consultarFechaEntrega($id)
+    {
+        $pedido = Pedido::select(
+            'id',
+            'codigo_seguimiento',
+            'fecha_entrega_prevista',
+            'estado'
+        )->findOrFail($id);
+
+        return response()->json($pedido, 200);
+    }
+
+
+
+
+    // AGENDA ADMINISTRATIVA
+    public function agenda()
+    {
+        $pedidos = Pedido::with([
+            'cliente',
+            'cuotas',
+            'pagos'
+        ])
+        ->whereNotIn('estado', ['cancelado', 'entregado'])
+        ->orderBy('fecha_entrega_prevista')
+        ->get();
+
+        $pagosPendientes = \App\Models\Pago::with([
+            'pedido.cliente',
+            'cuota'
+        ])
+        ->where('estado', 'pendiente_verificacion')
+        ->orderBy('fecha_pago')
+        ->get();
+
+        $cuotasPendientes = \App\Models\Cuota::with('pedido.cliente')
+            ->whereIn('estado', ['pendiente', 'parcial'])
+            ->orderBy('fecha_vencimiento')
+            ->get();
+
+        return response()->json([
+            'message' => 'Agenda administrativa',
+            'pedidos' => $pedidos,
+            'pagos_pendientes_verificacion' => $pagosPendientes,
+            'cuotas_pendientes' => $cuotasPendientes
+        ], 200);
+    }
+
+
+
+
+    // CALENDARIO DE PEDIDOS Y VENCIMIENTOS
+    public function calendario(Request $request)
+    {
+        $datos = $request->validate([
+            'desde' => 'required|date',
+            'hasta' => 'required|date|after_or_equal:desde',
+        ]);
+
+        $pedidos = Pedido::with('cliente')
+            ->whereNotNull('fecha_entrega_prevista')
+            ->whereBetween('fecha_entrega_prevista', [
+                $datos['desde'],
+                $datos['hasta']
+            ])
+            ->get();
+
+        $cuotas = \App\Models\Cuota::with('pedido.cliente')
+            ->whereBetween('fecha_vencimiento', [
+                $datos['desde'],
+                $datos['hasta']
+            ])
+            ->whereIn('estado', ['pendiente', 'parcial'])
+            ->get();
+
+        return response()->json([
+            'message' => 'Calendario consultado correctamente.',
+            'pedidos' => $pedidos,
+            'vencimientos' => $cuotas
+        ], 200);
+    }
+
+
+    
+    // CONSULTAR PAGOS, CUOTAS Y SALDO DE UN PEDIDO
+    public function finanzasPedido(Request $request, $id)
     {
         $pedido = Pedido::findOrFail($id);
 
         if (!$this->puedeVer($request, $pedido)) {
-            return response()->json(['message' => 'No autorizado.'], 403);
-        }
-
-        if (in_array($pedido->estado, ['entregado', 'cancelado'])) {
             return response()->json([
-                'message' => 'No se puede cancelar este pedido.'
-            ], 422);
+                'message' => 'No autorizado.'
+            ], 403);
         }
 
-        $datos = $request->validate([
-            'motivo_cancelacion' => 'required|string|max:1000',
+        $pedido->load([
+            'cliente',
+            'cuotas.pagos',
+            'pagos'
         ]);
 
-        $pedido->update([
-            'estado' => 'cancelado',
-            'motivo_cancelacion' => $datos['motivo_cancelacion'],
-        ]);
+        // Sumar únicamente los pagos confirmados
+        $totalPagado = $pedido->pagos
+            ->where('estado', 'confirmado')
+            ->sum('monto');
+
+        // Calcular el saldo pendiente
+        $saldoPendiente = max(
+            0,
+            (float) $pedido->total - (float) $totalPagado
+        );
+
+        // Calcular los pagos confirmados de cada cuota
+        $cuotas = $pedido->cuotas->map(function ($cuota) {
+
+            $pagado = $cuota->pagos
+                ->where('estado', 'confirmado')
+                ->sum('monto');
+
+            return [
+                'id' => $cuota->id,
+                'numero_cuota' => $cuota->numero_cuota,
+                'monto' => $cuota->monto,
+                'fecha_vencimiento' => $cuota->fecha_vencimiento,
+                'estado' => $cuota->estado,
+                'total_pagado' => $pagado,
+                'saldo_pendiente' => max(
+                    0,
+                    (float) $cuota->monto - (float) $pagado
+                )
+            ];
+        });
 
         return response()->json([
-            'message' => 'Pedido cancelado correctamente.',
-            'pedido' => $pedido
-        ]);
+            'message' => 'Información financiera del pedido.',
+            'pedido' => [
+                'id' => $pedido->id,
+                'codigo_seguimiento' => $pedido->codigo_seguimiento,
+                'cliente' => $pedido->cliente,
+                'total' => $pedido->total,
+                'anticipo_requerido' => $pedido->anticipo_requerido,
+                'total_pagado' => $totalPagado,
+                'saldo_pendiente' => $saldoPendiente,
+                'cuotas' => $cuotas,
+                'pagos' => $pedido->pagos
+            ]
+        ], 200);
     }
 
-    // CONSULTAR PEDIDO POR CÓDIGO DE SEGUIMIENTO
-    public function seguimiento($codigo)
-    {
-        $pedido = Pedido::with(['detalles', 'cuotas'])
-            ->where('codigo_seguimiento', $codigo)
-            ->firstOrFail();
 
-        return response()->json([
-            'codigo_seguimiento' => $pedido->codigo_seguimiento,
-            'estado' => $pedido->estado,
-            'tipo_pedido' => $pedido->tipo_pedido,
-            'fecha_pedido' => $pedido->fecha_pedido,
-            'detalles' => $pedido->detalles,
-            'cuotas' => $pedido->cuotas,
-        ]);
-    }
+
+
+        // CANCELAR PEDIDO
+        public function cancelar(Request $request, $id)
+        {
+            $pedido = Pedido::findOrFail($id);
+
+            if (!$this->puedeVer($request, $pedido)) {
+                return response()->json(['message' => 'No autorizado.'], 403);
+            }
+
+            if (in_array($pedido->estado, ['entregado', 'cancelado'])) {
+                return response()->json([
+                    'message' => 'No se puede cancelar este pedido.'
+                ], 422);
+            }
+
+            $datos = $request->validate([
+                'motivo_cancelacion' => 'required|string|max:1000',
+            ]);
+
+            $pedido->update([
+                'estado' => 'cancelado',
+                'motivo_cancelacion' => $datos['motivo_cancelacion'],
+            ]);
+
+            return response()->json([
+                'message' => 'Pedido cancelado correctamente.',
+                'pedido' => $pedido
+            ]);
+        }
+
+        // CONSULTAR PEDIDO POR CÓDIGO DE SEGUIMIENTO
+        public function seguimiento($codigo)
+        {
+            $pedido = Pedido::with(['detalles', 'cuotas'])
+                ->where('codigo_seguimiento', $codigo)
+                ->firstOrFail();
+
+            return response()->json([
+                'codigo_seguimiento' => $pedido->codigo_seguimiento,
+                'estado' => $pedido->estado,
+                'tipo_pedido' => $pedido->tipo_pedido,
+                'fecha_pedido' => $pedido->fecha_pedido,
+                'detalles' => $pedido->detalles,
+                'cuotas' => $pedido->cuotas,
+            ]);
+        }
+
+    
 
     private function puedeVer(Request $request, Pedido $pedido): bool
     {

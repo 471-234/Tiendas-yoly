@@ -56,11 +56,12 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // PEDIDOS
     Route::get('/pedidos', [PedidoController::class, 'index']);
-    Route::get('/pedidos/{id}', [PedidoController::class, 'show']);
-    Route::put('/pedidos/{id}/cancelar', [PedidoController::class, 'destroy']);
+    Route::get('/pedidos/{id}', [PedidoController::class, 'show'])->whereNumber('id');
+    Route::put('/pedidos/{id}/cancelar', [PedidoController::class, 'cancelar']);
+    Route::get('/pedidos/{id}/finanzas', [PedidoController::class, 'finanzasPedido']) ->whereNumber('id');
 
     // DETALLES DE PEDIDOS
-    Route::get('/pedidos/{pedido_id}/detalles', [DetallePedidoController::class, 'porPedido']);
+   Route::get('/pedidos/{pedido_id}/detalles', [DetallePedidoController::class, 'index']);
     Route::get('/detalles', [DetallePedidoController::class, 'index']);
     Route::get('/detalles/{id}', [DetallePedidoController::class, 'show']);
     Route::post('/detalles', [DetallePedidoController::class, 'store']);
@@ -115,7 +116,7 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
     Route::delete('/clientes/{id}', [ClienteController::class, 'destroy']);
 
    // PEDIDOS
-    Route::put('/pedidos/{id}', [PedidoController::class, 'update']);
+  Route::put('/pedidos/{id}', [PedidoController::class, 'actualizarEstado']);
 
     // CUOTAS
     Route::post('/cuotas', [CuotaController::class, 'store']);
@@ -123,8 +124,25 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
     Route::delete('/cuotas/{id}', [CuotaController::class, 'destroy']);
 
     // PAGOS: CONFIRMAR O RECHAZAR
-    Route::put('/pagos/{id}', [PagoController::class, 'update']);
-    Route::delete('/pagos/{id}', [PagoController::class, 'destroy']);
+   Route::put('/pagos/{id}/confirmar', [PagoController::class, 'confirmar']);
+   Route::put('/pagos/{id}/rechazar', [PagoController::class, 'rechazar']);
 
+   //
+    Route::get('/pedidos/resumen', [PedidoController::class, 'resumenEstados']);
+
+
+    // FECHAS DE ENTREGA
+    Route::put('/pedidos/{id}/fecha-entrega', [PedidoController::class, 'actualizarFechaEntrega']);
+
+    Route::get('/pedidos/{id}/fecha-entrega', [PedidoController::class, 'consultarFechaEntrega']);
+
+    // AGENDA ADMINISTRATIVA
+    Route::get('/agenda', [PedidoController::class, 'agenda']);
+
+    // CALENDARIO
+    Route::get('/calendario', [PedidoController::class, 'calendario']);
+
+
+  
 
 });
