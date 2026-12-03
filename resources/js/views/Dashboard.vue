@@ -143,14 +143,16 @@ const salir = async () => {
                     Inicio
                 </RouterLink>
 
-                <!-- Productos -->
-                <button
+               <!-- Productos -->
+                <RouterLink
+                    to="/productos"
+                    @click="cerrarMenu"
                     class="w-full flex items-center gap-3 p-3 rounded-xl
-                           text-gray-600 hover:bg-purple-50"
+                        text-gray-600 hover:bg-purple-50"
                 >
                     <Package :size="20" />
                     Productos
-                </button>
+                </RouterLink>
 
                 <!-- Categorías -->
                 <RouterLink
@@ -164,31 +166,37 @@ const salir = async () => {
                 </RouterLink>
 
                 <!-- Clientes -->
-                <button
+                <RouterLink
+                    to="/clientes"
+                    @click="cerrarMenu"
                     class="w-full flex items-center gap-3 p-3 rounded-xl
-                           text-gray-600 hover:bg-purple-50"
+                        text-gray-600 hover:bg-purple-50"
                 >
                     <Users :size="20" />
                     Clientes
-                </button>
+                </RouterLink>
 
                 <!-- Pedidos -->
-                <button
+                <RouterLink
+                    to="/pedidos"
+                    @click="cerrarMenu"
                     class="w-full flex items-center gap-3 p-3 rounded-xl
-                           text-gray-600 hover:bg-purple-50"
+                        text-gray-600 hover:bg-pink-50"
                 >
                     <ShoppingBag :size="20" />
                     Pedidos
-                </button>
+                </RouterLink>
 
                 <!-- Agenda -->
-                <button
+               <RouterLink
+                    to="/agenda"
+                    @click="cerrarMenu"
                     class="w-full flex items-center gap-3 p-3 rounded-xl
-                           text-gray-600 hover:bg-purple-50"
+                        text-gray-600 hover:bg-pink-50"
                 >
                     <CalendarDays :size="20" />
                     Agenda
-                </button>
+                </RouterLink>
 
                 <div class="border-t border-pink-100 my-4"></div>
 
@@ -301,16 +309,20 @@ const salir = async () => {
                             xl:grid-cols-3 gap-4 sm:gap-6">
 
                     <!-- Productos -->
-                    <article class="bg-white rounded-2xl p-5 sm:p-6
-                                    shadow-sm border border-pink-100">
-
+                    <RouterLink
+                        to="/productos"
+                        class="block bg-white rounded-2xl p-5 sm:p-6
+                            shadow-sm border border-pink-100
+                            hover:shadow-md hover:border-pink-300
+                            transition-all"
+                    >
                         <div class="flex items-center justify-between mb-5">
 
                             <div class="bg-pink-100 p-3 rounded-xl">
                                 <Package class="text-pink-600" :size="25" />
                             </div>
 
-                            <ChevronRight class="text-gray-300" :size="20" />
+                            <ChevronRight class="text-pink-400" :size="20" />
 
                         </div>
 
@@ -322,7 +334,11 @@ const salir = async () => {
                             Administra tu inventario.
                         </p>
 
-                    </article>
+                        <p class="text-xs text-pink-500 font-medium mt-4">
+                            Administrar productos
+                        </p>
+
+                    </RouterLink>
 
                     <!-- Categorías -->
                     <RouterLink
@@ -357,17 +373,22 @@ const salir = async () => {
 
                     </RouterLink>
 
+                
                     <!-- Clientes -->
-                    <article class="bg-white rounded-2xl p-5 sm:p-6
-                                    shadow-sm border border-purple-100">
-
+                    <RouterLink
+                        to="/clientes"
+                        class="block bg-white rounded-2xl p-5 sm:p-6
+                            shadow-sm border border-purple-100
+                            hover:shadow-md hover:border-purple-300
+                            transition-all"
+                    >
                         <div class="flex items-center justify-between mb-5">
 
                             <div class="bg-purple-100 p-3 rounded-xl">
                                 <Users class="text-purple-600" :size="25" />
                             </div>
 
-                            <ChevronRight class="text-gray-300" :size="20" />
+                            <ChevronRight class="text-purple-400" :size="20" />
 
                         </div>
 
@@ -376,22 +397,30 @@ const salir = async () => {
                         </h3>
 
                         <p class="text-sm text-gray-400 mt-1">
-                            Consulta tus compradores.
+                            Consulta y administra tus compradores.
                         </p>
 
-                    </article>
+                        <p class="text-xs text-purple-500 font-medium mt-4">
+                            Administrar clientes
+                        </p>
+
+                    </RouterLink>
 
                     <!-- Pedidos -->
-                    <article class="bg-white rounded-2xl p-5 sm:p-6
-                                    shadow-sm border border-pink-100">
-
+                    <RouterLink
+                        to="/pedidos"
+                        class="block bg-white rounded-2xl p-5 sm:p-6
+                            shadow-sm border border-pink-100
+                            hover:shadow-md hover:border-pink-300
+                            transition-all"
+                    >
                         <div class="flex items-center justify-between mb-5">
 
                             <div class="bg-pink-100 p-3 rounded-xl">
                                 <ShoppingBag class="text-pink-600" :size="25" />
                             </div>
 
-                            <ChevronRight class="text-gray-300" :size="20" />
+                            <ChevronRight class="text-pink-400" :size="20" />
 
                         </div>
 
@@ -400,22 +429,36 @@ const salir = async () => {
                         </h3>
 
                         <p class="text-sm text-gray-400 mt-1">
-                            Consulta y actualiza pedidos.
+                            Consulta los pedidos de tus clientes.
                         </p>
 
-                    </article>
+                        <p class="text-xs text-pink-500 font-medium mt-4">
+                            Consultar pedidos
+                        </p>
+
+                    </RouterLink>
 
                     <!-- Agenda -->
-                    <article class="bg-white rounded-2xl p-5 sm:p-6
-                                    shadow-sm border border-purple-100">
-
+                   <RouterLink
+                        to="/agenda"
+                        class="block bg-white rounded-2xl p-5 sm:p-6
+                            shadow-sm border border-pink-100
+                            hover:shadow-md hover:border-pink-300
+                            transition-all"
+                    >
                         <div class="flex items-center justify-between mb-5">
 
-                            <div class="bg-purple-100 p-3 rounded-xl">
-                                <CalendarDays class="text-purple-600" :size="25" />
+                            <div class="bg-pink-100 p-3 rounded-xl">
+                                <CalendarDays
+                                    class="text-pink-600"
+                                    :size="25"
+                                />
                             </div>
 
-                            <ChevronRight class="text-gray-300" :size="20" />
+                            <ChevronRight
+                                class="text-pink-400"
+                                :size="20"
+                            />
 
                         </div>
 
@@ -424,10 +467,13 @@ const salir = async () => {
                         </h3>
 
                         <p class="text-sm text-gray-400 mt-1">
-                            Organiza entregas y pendientes.
+                            Consulta entregas, pagos y cuotas pendientes.
                         </p>
 
-                    </article>
+                        <p class="text-xs text-pink-500 font-medium mt-4">
+                            Ver agenda administrativa
+                        </p>
+                    </RouterLink>
 
                     <!-- Catálogo -->
                     <RouterLink

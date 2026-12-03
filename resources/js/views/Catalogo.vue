@@ -4,7 +4,8 @@ import axios from 'axios';
 import { usuario, token, cerrarSesion, obtenerUsuario, limpiarSesion } from '../Services/auth.js';
 import {
     Store, Search, ShoppingBag, Menu, X,
-    UserRound, ChevronRight, LogIn, LogOut, UserRoundPlus, LayoutDashboard
+    UserRound, ChevronRight, LogIn, LogOut,
+    UserRoundPlus, LayoutDashboard, PackageSearch
 } from 'lucide-vue-next';
 
 const cuentaAbierta = ref(false);
@@ -185,6 +186,15 @@ onMounted(() => {
                                         class="flex items-center gap-3 p-3 text-sm text-gray-700 hover:bg-pink-50 rounded-xl">
                                         <LayoutDashboard :size="18" class="text-pink-500" /> Panel administrativo
                                     </RouterLink>
+
+                                    <RouterLink v-if="usuario.role === 'cliente'"
+                                        to="/mi-perfil"
+                                        @click="cuentaAbierta = false"
+                                        class="flex items-center gap-3 p-3 text-sm text-gray-700 hover:bg-pink-50 rounded-xl">
+                                        <UserRound :size="18" class="text-pink-500" /> Mi perfil
+                                    </RouterLink>   
+
+
                                     <button type="button" @click="salir" :disabled="cerrandoSesion"
                                         class="w-full flex items-center gap-3 p-3 text-sm text-red-600 hover:bg-red-50 rounded-xl disabled:opacity-50">
                                         <LogOut :size="18" /> {{ cerrandoSesion ? 'Cerrando sesión...' : 'Cerrar sesión' }}
@@ -221,12 +231,29 @@ onMounted(() => {
                     <a href="#" class="text-pink-600 font-semibold">Inicio</a>
                     <a href="#catalogo" class="hover:text-pink-600">Catálogo</a>
                     <a href="#categorias" class="hover:text-pink-600">Categorías</a>
+
+                    <RouterLink
+                        to="/seguimiento"
+                        class="flex items-center gap-2 hover:text-pink-600"
+                    >
+                        <PackageSearch :size="18" />
+                        Seguimiento de pedido
+                    </RouterLink>
                 </nav>
 
                 <nav v-if="menuAbierto" class="md:hidden pt-4 border-t mt-4 space-y-3">
                     <a href="#" @click="menuAbierto = false" class="block text-pink-600 font-semibold">Inicio</a>
                     <a href="#catalogo" @click="menuAbierto = false" class="block text-gray-600">Catálogo</a>
                     <a href="#categorias" @click="menuAbierto = false" class="block text-gray-600">Categorías</a>
+
+                    <RouterLink
+                        to="/seguimiento"
+                        @click="menuAbierto = false"
+                        class="flex items-center gap-2 text-gray-600 hover:text-pink-600"
+                    >
+                        <PackageSearch :size="20" />
+                        Seguimiento de pedido
+                    </RouterLink>
                 </nav>
             </div>
         </header>

@@ -41,7 +41,8 @@ Route::get('/productos/{producto_id}/imagenes', [ProductoImagenController::class
 Route::get('/imagenes/{id}', [ProductoImagenController::class, 'show']);
 
 // Seguimiento de pedidos
-Route::get('/pedidos/seguimiento/{codigo}', [PedidoController::class, 'seguimiento']);
+// Route::get('/pedidos/seguimiento/{codigo}', [PedidoController::class, 'seguimiento'])
+Route::get('/pedidos/seguimiento/{codigo}', [PedidoController::class, 'seguimiento']) ->middleware('throttle:10,1');;
 
 // REGISTRO DE PEDIDOS Y ACEPTACIÓN DE TÉRMINOS
 Route::post('/pedidos', [PedidoController::class, 'store']);
@@ -51,8 +52,8 @@ Route::post('/aceptaciones-terminos', [AceptacionTerminoController::class, 'stor
 Route::middleware('auth:sanctum')->group(function () {
 
     // CLIENTES
-    Route::get('/clientes', [ClienteController::class, 'index']);
-    Route::get('/clientes/{id}', [ClienteController::class, 'show']);
+    // Route::get('/clientes', [ClienteController::class, 'index']);
+    // Route::get('/clientes/{id}', [ClienteController::class, 'show']);
 
     // PEDIDOS
     Route::get('/pedidos', [PedidoController::class, 'index']);
@@ -80,6 +81,17 @@ Route::middleware('auth:sanctum')->group(function () {
     // ACEPTACIONES DE TÉRMINOS
     Route::get('/aceptaciones-terminos', [AceptacionTerminoController::class, 'index']);
     Route::get('/aceptaciones-terminos/{id}', [AceptacionTerminoController::class, 'show']);
+
+    // PERFIL PERSONAL DEL CLIENTE
+    Route::get('/mi-perfil', [
+        ClienteController::class, 'miPerfil'
+    ]);
+
+    Route::put('/mi-perfil', [
+        ClienteController::class, 'actualizarMiPerfil'
+    ]);
+
+
 });
 
 // RUTAS EXCLUSIVAS PARA ADMINISTRADORES
@@ -105,18 +117,23 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
    
     // IMAGENES DE PRODUCTOS
   
+    // Route::post('/imagenes', [ProductoImagenController::class, 'store']);
+    // Route::delete('/imagenes/{id}', [ProductoImagenController::class, 'destroy']);
+
     Route::post('/imagenes', [ProductoImagenController::class, 'store']);
+
+    Route::put('/imagenes/{id}/principal', [ProductoImagenController::class, 'establecerPrincipal']);
+
     Route::delete('/imagenes/{id}', [ProductoImagenController::class, 'destroy']);
 
     // CLIENTES
-
-   // Route::get('/clientes', [ClienteController::class, 'index']);
-   // Route::get('/clientes/{id}', [ClienteController::class, 'show']);
+    Route::get('/clientes', [ClienteController::class, 'index']);
+    Route::get('/clientes/{id}', [ClienteController::class, 'show']);
     Route::put('/clientes/{id}', [ClienteController::class, 'update']);
     Route::delete('/clientes/{id}', [ClienteController::class, 'destroy']);
 
    // PEDIDOS
-  Route::put('/pedidos/{id}', [PedidoController::class, 'actualizarEstado']);
+    Route::put('/pedidos/{id}', [PedidoController::class, 'actualizarEstado']);
 
     // CUOTAS
     Route::post('/cuotas', [CuotaController::class, 'store']);
@@ -143,6 +160,5 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
     Route::get('/calendario', [PedidoController::class, 'calendario']);
 
 
-  
 
 });

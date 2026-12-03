@@ -6,6 +6,15 @@ import Dashboard from '../views/Dashboard.vue';
 import Catalogo from '../views/Catalogo.vue';
 import Registro from '../views/Registro.vue';
 import Categorias from '../views/Categorias.vue';
+import Productos from '../views/Productos.vue';
+import Clientes from '../views/Clientes.vue';
+import Seguimiento from '../views/Seguimiento.vue';
+import Pedidos from '../views/Pedidos.vue';
+import Agenda from '../views/Agenda.vue';
+import Calendario from '../views/Calendario.vue';
+import Perfil from '../views/Perfil.vue';
+
+
 
 import {
     estaAutenticado,
@@ -52,6 +61,75 @@ const routes = [
         name: 'tienda',
         component: Catalogo,
     },
+    
+    {
+        path: '/productos',
+        name: 'productos',
+        component: Productos,
+        meta: {
+            requiereAuth: true,
+            requiereAdmin: true
+        }
+    },
+
+
+    {
+        path: '/clientes',
+        name: 'clientes',
+        component: Clientes,
+        meta: {
+            requiereAuth: true,
+            requiereAdmin: true
+        }
+    },
+
+    {
+        path: '/seguimiento',
+        name: 'seguimiento',
+        component: Seguimiento
+    },
+
+    {
+        path: '/pedidos',
+        name: 'pedidos',
+        component: Pedidos,
+        meta: {
+            requiereAuth: true,
+            requiereAdmin: true
+        }
+    },
+
+    {
+    path: '/agenda',
+    name: 'agenda',
+    component: Agenda,
+    meta: {
+        requiereAuth: true,
+        requiereAdmin: true
+    }
+    },
+
+    {
+        path: '/calendario',
+        name: 'calendario',
+        component: Calendario,
+        meta: {
+            requiereAuth: true,
+            requiereAdmin: true
+        }
+    },
+
+
+    {
+        path: '/mi-perfil',
+        name: 'perfil',
+        component: Perfil,
+        meta: {
+            requiereAuth: true
+        }
+    },
+
+
 ];
 
 const router = createRouter({

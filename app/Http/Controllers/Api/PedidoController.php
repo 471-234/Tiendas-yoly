@@ -336,36 +336,62 @@ public function actualizarEstado(Request $request, $id)
         // CONSULTAR PEDIDO POR CÓDIGO DE SEGUIMIENTO
         public function seguimiento($codigo)
         {
-            $pedido = Pedido::with(['detalles', 'cuotas'])
-                ->where('codigo_seguimiento', $codigo)
-                ->firstOrFail();
+            $codigo = strtoupper(trim($codigo));
+
+            $pedido = Pedido::where('codigo_seguimiento', $codigo)
+                ->first();
+
+            if (!$pedido) {
+                return response()->json([
+                    'message' => 'No se encontró ningún pedido con ese código.'
+                ], 404);
+            }
 
             return response()->json([
                 'codigo_seguimiento' => $pedido->codigo_seguimiento,
                 'estado' => $pedido->estado,
                 'tipo_pedido' => $pedido->tipo_pedido,
                 'fecha_pedido' => $pedido->fecha_pedido,
-                'detalles' => $pedido->detalles,
-                'cuotas' => $pedido->cuotas,
-            ]);
+                'fecha_entrega_prevista' => $pedido->fecha_entrega_prevista,
+                'total' => $pedido->total,
+                'anticipo_requerido' => $pedido->anticipo_requerido,
+
+                'detalles' => $pedido->detalles->map(function ($detalle) {
+                    return [
+                        'nombre_producto' => $detalle->nombre_producto,
+                        'cantidad' => $detalle->cantidad,
+                        'precio_unitario' => $detalle->precio_unitario,
+                        'subtotal' => $detalle->subtotal,
+                    ];
+                }),
+
+                'cuotas' => $pedido->cuotas->map(function ($cuota) {
+                    return [
+                        'numero_cuota' => $cuota->numero_cuota,
+                        'monto' => $cuota->monto,
+                        'fecha_vencimiento' => $cuota->fecha_vencimiento,
+                        'estado' => $cuota->estado,
+                    ];
+                }),
+            ], 200);
         }
 
     
 
-    private function puedeVer(Request $request, Pedido $pedido): bool
-    {
-        $usuario = $request->user();
+        private function puedeVer(Request $request, Pedido $pedido): bool
+        {
+            $usuario = $request->user();
 
-        if (!$usuario) {
-            return false;
+            if (!$usuario) {
+                return false;
+            }
+
+            if ($usuario->role === 'admin') {
+                return true;
+            }
+
+            return $pedido->cliente()
+                ->where('user_id', $usuario->id)
+                ->exists();
         }
-
-        if ($usuario->role === 'admin') {
-            return true;
-        }
-
-        return $pedido->cliente()
-            ->where('user_id', $usuario->id)
-            ->exists();
-    }
 }

@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use App\Models\ProductoImagen;
 use App\Models\Producto;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
 
 class ProductoImagenController extends Controller
 {
@@ -86,6 +87,43 @@ class ProductoImagenController extends Controller
 
         return response()->json([
             'mensaje' => 'Imagen eliminada correctamente'
+        ], 200);
+    }
+
+    // Establecer una imagen como principal
+    public function establecerPrincipal($id)
+    {
+        $imagen = ProductoImagen::find($id);
+
+        if (!$imagen) {
+            return response()->json([
+                'mensaje' => 'Imagen no encontrada'
+            ], 404);
+        }
+
+        DB::transaction(function () use ($imagen) {
+
+            Producto::whereKey($imagen->producto_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Desmarcar las imágenes del mismo producto
+            ProductoImagen::where(
+                'producto_id',
+                $imagen->producto_id
+            )->update([
+                'es_principal' => false
+            ]);
+
+            // Marcar la imagen seleccionada
+            $imagen->update([
+                'es_principal' => true
+            ]);
+        });
+
+        return response()->json([
+            'mensaje' => 'Imagen principal actualizada correctamente',
+            'imagen' => $imagen->fresh()
         ], 200);
     }
 }
