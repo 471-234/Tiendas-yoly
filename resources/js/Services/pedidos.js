@@ -135,3 +135,39 @@ export const rechazarCotizacion = async (id) => {
 
     return respuesta.data;
 };
+
+// CANCELAR PEDIDO (ADMIN Y CLIENTE)
+export const cancelarPedido = async (id, motivo) => {
+    const respuesta = await api.put(
+        `/pedidos/${id}/cancelar`,
+        {
+            motivo_cancelacion: motivo.trim()
+        }
+    );
+
+    return respuesta.data;
+};
+
+// CONSULTAR TÉRMINOS DEL ANTICIPO PERSONALIZADO
+export const consultarTerminosAnticipo = async (id) => {
+
+    const respuesta = await api.get(
+        `/pedidos/${id}/terminos-anticipo`
+    );
+
+    return respuesta.data;
+};
+
+// ACEPTAR TÉRMINOS DEL ANTICIPO PERSONALIZADO
+export const aceptarTerminosAnticipo = async (id, version) => {
+
+    const respuesta = await api.post(
+        `/pedidos/${id}/terminos-anticipo`,
+        {
+            aceptado: true,
+            version_terminos: version
+        }
+    );
+
+    return respuesta.data;
+};

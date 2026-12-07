@@ -5,7 +5,16 @@ import { RouterLink } from 'vue-router';
 import { usarDescargaComprobante } from '../Services/comprobantes.js';
 const { descargando, errorDescarga, descargarComprobante } = usarDescargaComprobante();
 import { ArrowLeft, Search, Eye, X, ShoppingBag, Clock, Package, CheckCircle2, LoaderCircle, Wallet, Truck, PackageOpen, PackageCheck, XCircle, RefreshCw, CalendarDays, Save, Download } from 'lucide-vue-next';
-import { listarPedidos, obtenerPedido, obtenerFinanzasPedido, obtenerResumenPedidos, actualizarFechaEntrega, obtenerReferenciaImagen, cotizarPedido } from '../Services/pedidos.js';
+import {
+    listarPedidos,
+    obtenerPedido,
+    obtenerFinanzasPedido,
+    obtenerResumenPedidos,
+    actualizarFechaEntrega,
+    obtenerReferenciaImagen,
+    cotizarPedido,
+    cancelarPedido
+} from '../Services/pedidos.js';
 
 const preciosCotizacion = ref({});
 const enviandoCotizacion = ref(false);
@@ -165,6 +174,10 @@ const resumen = computed(() => [
     { nombre: 'Cancelados', cantidad: cantidadEstado('cancelado'), icono: XCircle }
 ]);
 async function verPedido(p) {
+    modalCancelacion.value = false;
+    motivoCancelacion.value = '';
+    errorCancelacion.value = '';
+    mensajeCancelacion.value = '';
     const actual = ++solicitud;
     preciosCotizacion.value = {}; errorCotizacion.value = ''; mensajeCotizacion.value = '';
     limpiarReferencias();
@@ -208,7 +221,27 @@ async function guardarFechaEntrega() {
         errorFecha.value = e.response?.data?.errors?.fecha_entrega_prevista?.[0] || mensajeError(e, 'No se pudo guardar la fecha.');
     } finally { guardandoFecha.value = false; }
 }
-function cerrar() { if (guardandoFecha.value || procesandoPago.value || enviandoCotizacion.value) return; cancelarConfirmacion(); solicitud++; limpiarReferencias(); modal.value = false; }
+function cerrar() {
+
+    if (
+        guardandoFecha.value ||
+        procesandoPago.value ||
+        enviandoCotizacion.value ||
+        procesandoCancelacion.value
+    ) return;
+
+    if (modalCancelacion.value) {
+        cerrarModalCancelacion();
+        return;
+    }
+
+    cancelarConfirmacion();
+
+    solicitud++;
+    limpiarReferencias();
+
+    modal.value = false;
+}
 onMounted(cargarPedidos);
 
 // GESTIÓN DE PAGOS RF45
@@ -277,7 +310,168 @@ async function procesarPago(pago, confirmar) {
     } catch(e) { errorPago.value = errorOperacionPago(e); }
     finally { procesandoPago.value = false; }
 }
+// CANCELACIÓN DE PEDIDOS - RF30 Y RF31
 
+const modalCancelacion = ref(false);
+const motivoCancelacion = ref('');
+const procesandoCancelacion = ref(false);
+const errorCancelacion = ref('');
+const mensajeCancelacion = ref('');
+
+const motivoBloqueoCancelacion = computed(() => {
+
+    if (!detalle.value) {
+        return 'No hay un pedido seleccionado.';
+    }
+
+    if (['entregado', 'cancelado'].includes(detalle.value.estado)) {
+        return 'No se puede cancelar un pedido entregado o cancelado.';
+    }
+
+    if (!finanzas.value || !Array.isArray(finanzas.value.pagos)) {
+        return 'No se pudo verificar la información financiera.';
+    }
+
+    const pagos = finanzas.value.pagos;
+
+    const tieneConfirmados = pagos.some(
+        p => p.estado === 'confirmado'
+    );
+
+    const tienePendientes = pagos.some(
+        p => p.estado === 'pendiente_verificacion'
+    );
+
+    if (detalle.value.tipo_pedido === 'normal' && tieneConfirmados) {
+        return 'No se permite cancelar ni solicitar reembolso después del depósito.';
+    }
+
+    if (tienePendientes) {
+        return 'El pedido tiene pagos pendientes de verificación.';
+    }
+
+    if (detalle.value.tipo_pedido === 'personalizado' && tieneConfirmados) {
+        return 'El pedido personalizado tiene pagos confirmados.';
+    }
+
+    const estadosBloqueados = [
+        'pago_completado',
+        'anticipo_recibido',
+        'solicitado_proveedor',
+        'recibido_tienda',
+        'listo_entrega'
+    ];
+
+    if (estadosBloqueados.includes(detalle.value.estado)) {
+        return 'No se puede cancelar un pedido que ya está en proceso.';
+    }
+
+    return '';
+});
+
+const puedeCancelarPedido = computed(() =>
+    !!detalle.value &&
+    !motivoBloqueoCancelacion.value &&
+    !cargandoDetalle.value
+);
+
+function abrirModalCancelacion() {
+
+    if (
+        !puedeCancelarPedido.value ||
+        procesandoPago.value ||
+        guardandoFecha.value ||
+        enviandoCotizacion.value ||
+        procesandoCancelacion.value ||
+        confirmacionPago.value
+    ) return;
+
+    formularioPagoAbierto.value = false;
+    motivoCancelacion.value = '';
+    errorCancelacion.value = '';
+    mensajeCancelacion.value = '';
+    modalCancelacion.value = true;
+}
+
+function cerrarModalCancelacion() {
+
+    if (procesandoCancelacion.value) return;
+
+    modalCancelacion.value = false;
+    motivoCancelacion.value = '';
+    errorCancelacion.value = '';
+}
+
+async function confirmarCancelacionPedido() {
+
+    if (
+        !puedeCancelarPedido.value ||
+        procesandoCancelacion.value ||
+        procesandoPago.value ||
+        guardandoFecha.value ||
+        enviandoCotizacion.value
+    ) return;
+
+    errorCancelacion.value = '';
+
+    const motivo = motivoCancelacion.value.trim();
+
+    if (!motivo || motivo.length > 1000) {
+        errorCancelacion.value =
+            'Ingresá un motivo válido de cancelación.';
+        return;
+    }
+
+    const id = detalle.value.id;
+
+    procesandoCancelacion.value = true;
+
+    try {
+
+        const respuesta = await cancelarPedido(id, motivo);
+
+        detalle.value = {
+            ...detalle.value,
+            estado: 'cancelado',
+            motivo_cancelacion: motivo
+        };
+
+        pedidos.value = pedidos.value.map(p =>
+            p.id === id
+                ? {
+                    ...p,
+                    estado: 'cancelado',
+                    motivo_cancelacion: motivo
+                }
+                : p
+        );
+
+        modalCancelacion.value = false;
+        motivoCancelacion.value = '';
+
+        await verPedido({ id });
+        await cargarPedidos();
+
+        mensajeCancelacion.value =
+            respuesta.message || 'Pedido cancelado correctamente.';
+
+        if (errorDetalle.value || errorFinanzas.value) {
+            mensajeCancelacion.value +=
+                ' Volvé a abrir el pedido para actualizar la información.';
+        }
+
+    } catch (e) {
+
+        errorCancelacion.value =
+            Object.values(e.response?.data?.errors || {})
+                .flat()
+                .join(' ') ||
+            mensajeError(e, 'No se pudo cancelar el pedido.');
+
+    } finally {
+        procesandoCancelacion.value = false;
+    }
+}
 </script>
 
 <template>
@@ -341,6 +535,82 @@ async function procesarPago(pago, confirmar) {
                             </form>
                             <p v-else class="text-sm text-gray-500">No se puede modificar la fecha de un pedido entregado o cancelado.</p>
                         </section>
+                        <!-- GESTIÓN DE CANCELACIÓN RF30 Y RF31 -->
+<section class="border border-pink-100 rounded-xl p-4 space-y-3">
+
+    <h3 class="flex items-center gap-2 font-bold text-gray-800">
+        <XCircle :size="20" class="text-pink-500" />
+        Cancelación del pedido
+    </h3>
+
+    <!-- MENSAJE DE ÉXITO -->
+    <p
+        v-if="mensajeCancelacion"
+        role="status"
+        class="bg-green-50 text-green-700 rounded-xl p-3 text-sm"
+    >
+        {{ mensajeCancelacion }}
+    </p>
+
+    <!-- PEDIDO CANCELADO -->
+    <template v-if="detalle.estado === 'cancelado'">
+
+        <div class="bg-red-50 rounded-xl p-4 space-y-2">
+
+            <p class="font-semibold text-red-700">
+                Pedido cancelado
+            </p>
+
+            <p class="text-sm text-gray-700">
+                <strong>Motivo:</strong>
+                {{ detalle.motivo_cancelacion || 'Sin motivo registrado.' }}
+            </p>
+
+        </div>
+
+    </template>
+
+    <!-- PERMITIR CANCELACIÓN -->
+    <template v-else-if="puedeCancelarPedido">
+
+        <p class="text-sm text-gray-500">
+            Podés cancelar este pedido indicando el motivo correspondiente.
+        </p>
+
+        <button
+            type="button"
+            @click="abrirModalCancelacion"
+            :disabled="
+                procesandoPago ||
+                guardandoFecha ||
+                enviandoCotizacion ||
+                procesandoCancelacion ||
+                modalCancelacion ||
+                !!confirmacionPago
+            "
+            class="inline-flex items-center gap-2 border border-red-300
+                   text-red-600 hover:bg-red-50 rounded-xl px-4 py-3
+                   text-sm font-semibold disabled:opacity-50"
+        >
+            <XCircle :size="18" />
+            Cancelar pedido
+        </button>
+
+    </template>
+
+    <!-- CANCELACIÓN BLOQUEADA -->
+    <div
+        v-else
+        class="bg-amber-50 text-amber-800 rounded-xl p-3 text-sm"
+    >
+        <p class="font-semibold mb-1">
+            Cancelación no disponible
+        </p>
+
+        {{ motivoBloqueoCancelacion }}
+    </div>
+
+</section>
                         <h3 class="font-bold text-gray-800">Productos solicitados</h3>
                         <div v-for="d in detalle.detalles || []" :key="d.id" class="border-b border-pink-100 pb-4 text-sm space-y-3">
                             <div class="flex justify-between gap-3">
@@ -429,5 +699,140 @@ async function procesarPago(pago, confirmar) {
                 </section>
             </div>
         </Teleport>
+        <!-- MODAL DE CANCELACIÓN -->
+<div
+    v-if="modalCancelacion"
+    class="fixed inset-0 z-[80] bg-black/50 flex items-center justify-center p-4"
+    @click.self="cerrarModalCancelacion"
+    @keydown.esc.stop="cerrarModalCancelacion"
+>
+    <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="titulo-cancelacion"
+        class="bg-white rounded-2xl p-6 w-full max-w-lg space-y-4 shadow-xl"
+    >
+
+        <header class="flex items-center justify-between">
+
+            <h2
+                id="titulo-cancelacion"
+                class="text-xl font-bold text-pink-600 flex items-center gap-2"
+            >
+                <XCircle :size="25" />
+                Cancelar pedido
+            </h2>
+
+            <button
+                type="button"
+                :disabled="procesandoCancelacion"
+                @click="cerrarModalCancelacion"
+                class="text-gray-500"
+                aria-label="Cerrar"
+            >
+                <X :size="24" />
+            </button>
+
+        </header>
+
+        <!-- INFORMACIÓN DEL PEDIDO -->
+        <div class="bg-pink-50 rounded-xl p-4 text-sm space-y-2">
+
+            <p>
+                <strong>Pedido:</strong> #{{ detalle?.id }}
+            </p>
+
+            <p>
+                <strong>Cliente:</strong>
+                {{ detalle ? nombreCliente(detalle) : '' }}
+            </p>
+
+            <p>
+                <strong>Total:</strong>
+                {{ moneda(detalle?.total) }}
+            </p>
+
+        </div>
+
+        <p class="text-sm text-gray-600">
+            ¿Estás segura de que deseas cancelar este pedido?
+            Esta acción no se puede deshacer.
+        </p>
+
+        <!-- FORMULARIO -->
+        <form
+            @submit.prevent="confirmarCancelacionPedido"
+            class="space-y-4"
+        >
+
+            <div>
+
+                <label
+                    for="motivo-cancelacion"
+                    class="block font-semibold text-sm mb-2"
+                >
+                    Motivo de cancelación
+                    <span class="text-red-500">*</span>
+                </label>
+
+                <textarea
+                    id="motivo-cancelacion"
+                    v-model="motivoCancelacion"
+                    rows="4"
+                    maxlength="1000"
+                    required
+                    :disabled="procesandoCancelacion"
+                    placeholder="Escribí el motivo de cancelación..."
+                    class="w-full border border-pink-200 rounded-xl p-3 outline-none focus:ring-2 focus:ring-pink-300 resize-none text-sm"
+                ></textarea>
+
+                <p class="text-xs text-gray-500 text-right mt-1">
+                    {{ motivoCancelacion.length }}/1000 caracteres
+                </p>
+
+            </div>
+
+            <!-- MENSAJE DE ERROR -->
+            <p
+                v-if="errorCancelacion"
+                role="alert"
+                class="bg-red-50 text-red-600 rounded-xl p-3 text-sm"
+            >
+                {{ errorCancelacion }}
+            </p>
+
+            <!-- BOTONES -->
+            <div class="flex gap-3">
+
+                <button
+                    type="button"
+                    @click="cerrarModalCancelacion"
+                    :disabled="procesandoCancelacion"
+                    class="flex-1 border rounded-xl p-3 text-gray-600 hover:bg-gray-50"
+                >
+                    Volver
+                </button>
+
+                <button
+                    type="submit"
+                    :disabled="
+                        procesandoCancelacion ||
+                        !motivoCancelacion.trim() ||
+                        !puedeCancelarPedido
+                    "
+                    class="flex-1 bg-pink-600 hover:bg-pink-700 text-white rounded-xl p-3 font-semibold disabled:opacity-50"
+                >
+                    {{ procesandoCancelacion
+                        ? 'Cancelando...'
+                        : 'Confirmar cancelación' }}
+                </button>
+
+            </div>
+
+        </form>
+
+    </section>
+
+        </div>
     </main>
 </template>

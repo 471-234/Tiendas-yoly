@@ -560,35 +560,100 @@ public function resumenEstados(Request $request)
 
 
 
-        // CANCELAR PEDIDO
-        public function cancelar(Request $request, $id)
-        {
-            $pedido = Pedido::findOrFail($id);
 
+    // CANCELAR PEDIDO
+    public function cancelar(Request $request, $id)
+    {
+        return DB::transaction(function () use ($request, $id) {
+
+            $pedido = Pedido::lockForUpdate()->findOrFail($id);
+
+            // VERIFICAR PERMISOS
             if (!$this->puedeVer($request, $pedido)) {
-                return response()->json(['message' => 'No autorizado.'], 403);
+                return response()->json([
+                    'message' => 'No autorizado.'
+                ], 403);
             }
 
-            if (in_array($pedido->estado, ['entregado', 'cancelado'])) {
+            // VALIDAR ESTADO DEL PEDIDO
+            if (in_array($pedido->estado, [
+                'entregado',
+                'cancelado'
+            ], true)) {
                 return response()->json([
                     'message' => 'No se puede cancelar este pedido.'
                 ], 422);
             }
 
+            // VALIDAR MOTIVO
             $datos = $request->validate([
-                'motivo_cancelacion' => 'required|string|max:1000',
+                'motivo_cancelacion' => 'required|string|max:1000'
+            ], [
+                'motivo_cancelacion.required' =>
+                    'Debe indicar el motivo de cancelación.'
             ]);
 
+            // VERIFICAR PAGOS CONFIRMADOS
+            $tienePagosConfirmados = $pedido->pagos()
+                ->where('estado', 'confirmado')
+                ->exists();
+
+            // RF31: RESTRINGIR CANCELACION DE PEDIDOS NORMALES
+            if (
+                $pedido->tipo_pedido === 'normal' &&
+                $tienePagosConfirmados
+            ) {
+                return response()->json([
+                    'message' => 'No se permite cancelar ni solicitar reembolso de un pedido normal después de realizar el depósito.'
+                ], 422);
+            }
+
+            // VERIFICAR PAGOS PENDIENTES
+            if ($pedido->pagos()
+                ->where('estado', 'pendiente_verificacion')
+                ->exists()) {
+
+                return response()->json([
+                    'message' => 'El pedido tiene pagos pendientes de verificación.'
+                ], 422);
+            }
+
+            // PROTEGER PEDIDOS PERSONALIZADOS CON PAGOS
+            if (
+                $pedido->tipo_pedido === 'personalizado' &&
+                $tienePagosConfirmados
+            ) {
+                return response()->json([
+                    'message' => 'El pedido tiene pagos confirmados. Consulte con la administración.'
+                ], 422);
+            }
+
+            // RESTRINGIR PEDIDOS EN PROCESO
+            if (in_array($pedido->estado, [
+                'pago_completado',
+                'anticipo_recibido',
+                'solicitado_proveedor',
+                'recibido_tienda',
+                'listo_entrega'
+            ], true)) {
+                return response()->json([
+                    'message' => 'No se puede cancelar un pedido que ya se encuentra en proceso.'
+                ], 422);
+            }
+
+            // GUARDAR CANCELACION
             $pedido->update([
                 'estado' => 'cancelado',
-                'motivo_cancelacion' => $datos['motivo_cancelacion'],
+                'motivo_cancelacion' => $datos['motivo_cancelacion']
             ]);
 
             return response()->json([
                 'message' => 'Pedido cancelado correctamente.',
-                'pedido' => $pedido
-            ]);
-        }
+                'pedido' => $pedido->fresh()
+            ], 200);
+        });
+    }
+
 
         // CONSULTAR PEDIDO POR CÓDIGO DE SEGUIMIENTO
         public function seguimiento($codigo)
@@ -649,7 +714,7 @@ public function resumenEstados(Request $request)
                     ->where('user_id', $usuario->id)
                     ->exists();
             }
-            
+
         // VISUALIZAR FOTOGRAFÍA DE REFERENCIA
         public function verReferenciaImagen(Request $request, $pedido_id, $detalle_id)
         {

@@ -1,6 +1,5 @@
-
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { usuario, token } from '../Services/auth.js';
 import { crearPedido } from '../Services/pedidos.js';
 import { ShoppingCart, Trash2, X } from 'lucide-vue-next';
@@ -10,7 +9,20 @@ const props = defineProps({
         type: Array,
         required: true
     }
+    
 });
+
+watch(
+    () => props.items,
+    (productos) => {
+        console.log('Productos recibidos en el carrito:', productos);
+        console.log('Cantidad de productos:', productos.length);
+    },
+    {
+        immediate: true,
+        deep: true
+    }
+);
 
 const emit = defineEmits([
     'cerrar',

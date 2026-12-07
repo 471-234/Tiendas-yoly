@@ -79,9 +79,8 @@ Route::middleware('auth:sanctum')->group(function () {
         PedidoController::class, 'show'
     ])->whereNumber('id');
 
-    Route::put('/pedidos/{id}/cancelar', [
-        PedidoController::class, 'cancelar'
-    ]);
+    Route::put('/pedidos/{id}/cancelar', [PedidoController::class, 'cancelar'])
+    ->whereNumber('id');
 
     Route::get('/pedidos/{id}/finanzas', [
         PedidoController::class, 'finanzasPedido'
@@ -91,6 +90,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/pedidos/{id}/cotizacion/aceptar', [
         PedidoController::class, 'aceptarCotizacion'
     ])->whereNumber('id');
+    
 
     // RECHAZAR COTIZACION
     Route::put('/pedidos/{id}/cotizacion/rechazar', [
@@ -121,19 +121,24 @@ Route::middleware('auth:sanctum')->group(function () {
         PagoController::class, 'descargarComprobante'
     ])->whereNumber('id');
 
-    // ACEPTACIONES DE TERMINOS
-    Route::get('/aceptaciones-terminos', [
-        AceptacionTerminoController::class, 'index'
-    ]);
+            // ACEPTACIONES DE TERMINOS
+            Route::get('/aceptaciones-terminos', [
+                AceptacionTerminoController::class, 'index'
+            ]);
 
-    Route::get('/aceptaciones-terminos/{id}', [
-        AceptacionTerminoController::class, 'show'
-    ]);
+            // CONSULTAR TÉRMINOS DEL ANTICIPO
+        Route::get('/pedidos/{id}/terminos-anticipo', [
+            AceptacionTerminoController::class, 'terminosAnticipo'
+        ])->whereNumber('id');
 
-    // PERFIL PERSONAL DEL CLIENTE
-    Route::get('/mi-perfil', [
-        ClienteController::class, 'miPerfil'
-    ]);
+        // ACEPTAR TÉRMINOS DEL ANTICIPO
+        Route::post('/pedidos/{id}/terminos-anticipo', [
+            AceptacionTerminoController::class, 'aceptarTerminosAnticipo'
+        ])->whereNumber('id');
+            // PERFIL PERSONAL DEL CLIENTE
+            Route::get('/mi-perfil', [
+                ClienteController::class, 'miPerfil'
+            ]);
 
     Route::put('/mi-perfil', [
         ClienteController::class, 'actualizarMiPerfil'

@@ -16,15 +16,18 @@ import {
     LoaderCircle,
     RefreshCw,
     CreditCard,
-    Download
+    Download,
+    XCircle
 } from 'lucide-vue-next';
-
 import {
     listarPedidos,
     obtenerPedido,
     obtenerFinanzasPedido,
     aceptarCotizacion,
-    rechazarCotizacion
+    rechazarCotizacion,
+    cancelarPedido,
+    consultarTerminosAnticipo,
+    aceptarTerminosAnticipo
 } from '../Services/pedidos.js';
 
 // VARIABLES
@@ -192,8 +195,23 @@ const pagosPedido = computed(() =>
     pedidoSeleccionado.value?.pagos ?? []
 );
 
-// CONSULTAR DETALLES DE UN PEDIDO
-async function verPedido(pedido) {
+    // CONSULTAR DETALLES DE UN PEDIDO
+    async function verPedido(pedido) {
+            if (
+        consultandoTerminos.value ||
+        procesandoTerminos.value
+    ) return;
+
+    modalTerminos.value = false;
+    terminosAnticipo.value = null;
+    terminosAceptados.value = false;
+    errorTerminos.value = '';
+
+    modalCancelacion.value = false;
+    motivoCancelacion.value = '';
+    errorCancelacion.value = '';
+    mensajeCancelacion.value = '';
+
     confirmacion.value = null;
     const solicitud = ++solicitudDetalle;
     errorCotizacion.value = ''; mensajeCotizacion.value = '';
@@ -249,7 +267,28 @@ async function verPedido(pedido) {
 
 // CERRAR VENTANA DE DETALLES
 function cerrarModal() {
-    if (procesandoPago.value || procesandoCotizacion.value || confirmacion.value) return;
+        if (
+        consultandoTerminos.value ||
+        procesandoTerminos.value
+    ) return;
+
+    if (modalTerminos.value) {
+        cerrarModalTerminos();
+        return;
+    }
+
+    if (
+        procesandoPago.value ||
+        procesandoCotizacion.value ||
+        procesandoCancelacion.value ||
+        confirmacion.value
+    ) return;
+
+    if (modalCancelacion.value) {
+        cerrarModalCancelacion();
+        return;
+    }
+
     solicitudDetalle++;
 
     modalAbierto.value = false;
@@ -263,7 +302,15 @@ function cerrarModal() {
 // CARGAR AL INGRESAR A LA PÁGINA
 onMounted(cargarPedidos);
 
-// GESTIÓN DE PAGOS RF45
+// TÉRMINOS Y CONDICIONES DEL ANTICIPO 
+const modalTerminos = ref(false);
+const terminosAnticipo = ref(null);
+const terminosAceptados = ref(false);
+const consultandoTerminos = ref(false);
+const procesandoTerminos = ref(false);
+const errorTerminos = ref('');
+
+// GESTIÓN DE PAGOS 
 const procesandoPago = ref(false);
 const formularioPagoAbierto = ref(false);
 const errorPago = ref('');
@@ -310,11 +357,139 @@ async function responderCotizacion(aceptar) {
         procesandoCotizacion.value = false;
     }
 }
-function abrirFormularioPago() {
-    if (!puedeRegistrarPago.value || procesandoPago.value) return;
-    errorPago.value = ''; mensajePago.value = '';
-    formularioPago.value = {monto:'', cuota_id:'', metodo_pago:'transferencia', fecha_pago:hoyPago(), referencia:'', comprobante_archivo:null};
+// VERIFICAR TÉRMINOS ANTES DE REGISTRAR UN PAGO
+async function abrirFormularioPago() {
+
+    if (
+        !puedeRegistrarPago.value ||
+        procesandoPago.value ||
+        consultandoTerminos.value ||
+        procesandoTerminos.value ||
+        modalTerminos.value ||
+        modalCancelacion.value ||
+        procesandoCancelacion.value ||
+        confirmacion.value
+    ) return;
+
+    errorPago.value = '';
+    mensajePago.value = '';
+
+    const pedido = pedidoSeleccionado.value;
+
+    // PEDIDOS NORMALES O CON ANTICIPO COMPLETADO
+    if (
+        pedido.tipo_pedido !== 'personalizado' ||
+        anticipoFaltante.value <= 0
+    ) {
+        mostrarFormularioPago();
+        return;
+    }
+
+    // CONSULTAR TÉRMINOS DEL ANTICIPO
+    consultandoTerminos.value = true;
+
+    try {
+
+        const respuesta = await consultarTerminosAnticipo(pedido.id);
+
+        if (pedidoSeleccionado.value?.id !== pedido.id) return;
+
+        // SI YA ACEPTÓ, CONTINUAR AL PAGO
+        if (respuesta.aceptado === true) {
+            mostrarFormularioPago();
+            return;
+        }
+
+        // MOSTRAR VENTANA DE TÉRMINOS
+        terminosAnticipo.value = respuesta;
+        terminosAceptados.value = false;
+        errorTerminos.value = '';
+        modalTerminos.value = true;
+
+    } catch (e) {
+
+        errorPago.value = errorOperacionPago(e);
+
+    } finally {
+
+        consultandoTerminos.value = false;
+
+    }
+}
+
+// MOSTRAR FORMULARIO DE TRANSFERENCIA
+function mostrarFormularioPago() {
+
+    if (!puedeRegistrarPago.value) return;
+
+    errorPago.value = '';
+    mensajePago.value = '';
+
+    formularioPago.value = {
+        monto: '',
+        cuota_id: '',
+        metodo_pago: 'transferencia',
+        fecha_pago: hoyPago(),
+        referencia: '',
+        comprobante_archivo: null
+    };
+
     formularioPagoAbierto.value = true;
+}
+
+// CERRAR MODAL DE TÉRMINOS
+function cerrarModalTerminos() {
+
+    if (procesandoTerminos.value) return;
+
+    modalTerminos.value = false;
+    terminosAceptados.value = false;
+    terminosAnticipo.value = null;
+    errorTerminos.value = '';
+}
+
+// REGISTRAR ACEPTACIÓN DE TÉRMINOS
+async function confirmarTerminosAnticipo() {
+
+    if (
+        !terminosAceptados.value ||
+        !terminosAnticipo.value ||
+        !pedidoSeleccionado.value ||
+        !puedeRegistrarPago.value ||
+        procesandoTerminos.value
+    ) return;
+
+    const id = pedidoSeleccionado.value.id;
+
+    if (terminosAnticipo.value.pedido_id !== id) return;
+
+    procesandoTerminos.value = true;
+    errorTerminos.value = '';
+
+    try {
+
+        await aceptarTerminosAnticipo(
+            id,
+            terminosAnticipo.value.version
+        );
+
+        if (pedidoSeleccionado.value?.id !== id) return;
+
+        modalTerminos.value = false;
+        terminosAceptados.value = false;
+        terminosAnticipo.value = null;
+
+        mostrarFormularioPago();
+
+    } catch (e) {
+
+        errorTerminos.value = errorOperacionPago(e);
+
+    } finally {
+
+        procesandoTerminos.value = false;
+
+    }
 }
 function seleccionarComprobante(e) { formularioPago.value.comprobante_archivo = e.target.files?.[0] || null; }
 function errorOperacionPago(e) { return Object.values(e.response?.data?.errors || {}).flat().join(' ') || e.response?.data?.message || 'No se pudo completar la operación. Actualizá el pedido antes de reintentar.'; }
@@ -339,6 +514,174 @@ async function guardarPago(confirmado = false) {
         mensajePago.value = r.message || 'Pago registrado.';
     } catch(e) { errorPago.value = errorOperacionPago(e); }
     finally { procesandoPago.value = false; }
+}
+// CANCELACIÓN DE PEDIDOS - RF30 Y RF31
+
+const modalCancelacion = ref(false);
+const motivoCancelacion = ref('');
+const procesandoCancelacion = ref(false);
+const errorCancelacion = ref('');
+const mensajeCancelacion = ref('');
+
+// RESTRICCIONES DE CANCELACIÓN
+const motivoBloqueoCancelacion = computed(() => {
+
+    const pedido = pedidoSeleccionado.value;
+
+    if (!pedido) {
+        return 'No hay un pedido seleccionado.';
+    }
+
+    if (pedido.estado === 'cancelado') {
+        return 'Este pedido ya está cancelado.';
+    }
+
+    if (pedido.estado === 'entregado') {
+        return 'No se puede cancelar un pedido entregado.';
+    }
+
+    if (!finanzas.value || !Array.isArray(finanzas.value.pagos)) {
+        return 'No se pudo verificar la información financiera.';
+    }
+
+    const tieneConfirmados = pagosPedido.value.some(
+        p => p.estado === 'confirmado'
+    );
+
+    const tienePendientes = pagosPedido.value.some(
+        p => p.estado === 'pendiente_verificacion'
+    );
+
+    if (pedido.tipo_pedido === 'normal' && tieneConfirmados) {
+        return 'No se permite cancelar ni solicitar reembolso después de realizar el depósito.';
+    }
+
+    if (tienePendientes) {
+        return 'Tu pedido tiene pagos pendientes de verificación.';
+    }
+
+    if (pedido.tipo_pedido === 'personalizado' && tieneConfirmados) {
+        return 'Tu pedido tiene pagos confirmados. Comunicate con la administración.';
+    }
+
+    const estadosBloqueados = [
+        'pago_completado',
+        'anticipo_recibido',
+        'solicitado_proveedor',
+        'recibido_tienda',
+        'listo_entrega'
+    ];
+
+    if (estadosBloqueados.includes(pedido.estado)) {
+        return 'No podés cancelar un pedido que ya está en proceso.';
+    }
+
+    return '';
+});
+
+// VERIFICAR SI PUEDE CANCELAR
+const puedeCancelarPedido = computed(() =>
+    !!pedidoSeleccionado.value &&
+    !motivoBloqueoCancelacion.value &&
+    !cargandoDetalle.value
+);
+
+// ABRIR VENTANA DE CANCELACIÓN
+function abrirModalCancelacion() {
+        if (
+        consultandoTerminos.value ||
+        procesandoTerminos.value ||
+        modalTerminos.value
+    ) return;
+
+    if (
+        !puedeCancelarPedido.value ||
+        procesandoPago.value ||
+        procesandoCotizacion.value ||
+        procesandoCancelacion.value ||
+        confirmacion.value
+    ) return;
+
+    formularioPagoAbierto.value = false;
+    motivoCancelacion.value = '';
+    errorCancelacion.value = '';
+    mensajeCancelacion.value = '';
+    modalCancelacion.value = true;
+}
+
+// CERRAR VENTANA DE CANCELACIÓN
+function cerrarModalCancelacion() {
+
+    if (procesandoCancelacion.value) return;
+
+    modalCancelacion.value = false;
+    motivoCancelacion.value = '';
+    errorCancelacion.value = '';
+}
+
+// CONFIRMAR CANCELACIÓN
+async function confirmarCancelacionPedido() {
+
+    if (
+        !puedeCancelarPedido.value ||
+        procesandoCancelacion.value ||
+        procesandoPago.value ||
+        procesandoCotizacion.value ||
+        confirmacion.value
+    ) return;
+
+    errorCancelacion.value = '';
+
+    const motivo = motivoCancelacion.value.trim();
+
+    if (!motivo || motivo.length > 1000) {
+        errorCancelacion.value =
+            'Ingresá un motivo válido de cancelación.';
+        return;
+    }
+
+    const id = pedidoSeleccionado.value.id;
+
+    procesandoCancelacion.value = true;
+
+    try {
+
+        const respuesta = await cancelarPedido(id, motivo);
+
+        pedidoSeleccionado.value = {
+            ...pedidoSeleccionado.value,
+            estado: 'cancelado',
+            motivo_cancelacion: motivo
+        };
+
+        pedidos.value = pedidos.value.map(p =>
+            p.id === id
+                ? {
+                    ...p,
+                    estado: 'cancelado',
+                    motivo_cancelacion: motivo
+                }
+                : p
+        );
+
+        modalCancelacion.value = false;
+        motivoCancelacion.value = '';
+
+        await verPedido({ id });
+        await cargarPedidos();
+
+        mensajeCancelacion.value =
+            respuesta.message || 'Tu pedido fue cancelado correctamente.';
+
+    } catch (e) {
+
+        errorCancelacion.value = errorOperacionPago(e);
+
+    } finally {
+
+        procesandoCancelacion.value = false;
+
+    }
 }
 
 </script>
@@ -744,6 +1087,92 @@ async function guardarPago(confirmado = false) {
 
                                 </div>
                             </div>
+                            <!-- CANCELACIÓN DEL PEDIDO -->
+<section class="border border-pink-100 rounded-xl p-4 mb-6 space-y-3">
+
+    <h3 class="flex items-center gap-2 font-bold text-gray-800">
+
+        <XCircle :size="20" class="text-pink-500" />
+
+        Cancelación del pedido
+
+    </h3>
+
+    <!-- MENSAJE DE ÉXITO -->
+    <p
+        v-if="mensajeCancelacion"
+        role="status"
+        class="bg-green-50 text-green-700 rounded-xl p-3 text-sm"
+    >
+        {{ mensajeCancelacion }}
+    </p>
+
+    <!-- PEDIDO CANCELADO -->
+    <div
+        v-if="pedidoSeleccionado.estado === 'cancelado'"
+        class="bg-red-50 rounded-xl p-4 space-y-2"
+    >
+
+        <p class="font-semibold text-red-700">
+            Tu pedido está cancelado
+        </p>
+
+        <p class="text-sm text-gray-700">
+            <strong>Motivo:</strong>
+
+            {{ pedidoSeleccionado.motivo_cancelacion
+                || 'Sin motivo registrado.' }}
+        </p>
+
+    </div>
+
+    <!-- CANCELACIÓN DISPONIBLE -->
+    <template v-else-if="puedeCancelarPedido">
+
+        <p class="text-sm text-gray-500">
+            Podés cancelar tu pedido indicando el motivo
+            correspondiente.
+        </p>
+
+        <button
+            type="button"
+            @click="abrirModalCancelacion"
+            :disabled="
+                procesandoPago ||
+                procesandoCotizacion ||
+                procesandoCancelacion ||
+                modalCancelacion ||
+                !!confirmacion
+            "
+            class="inline-flex items-center gap-2
+                   border border-red-300 text-red-600
+                   hover:bg-red-50 rounded-xl px-4 py-3
+                   text-sm font-semibold disabled:opacity-50"
+        >
+
+            <XCircle :size="18" />
+
+            Cancelar mi pedido
+
+        </button>
+
+    </template>
+
+    <!-- CANCELACIÓN NO DISPONIBLE -->
+    <div
+        v-else
+        class="bg-amber-50 text-amber-800 rounded-xl p-3 text-sm"
+    >
+
+        <p class="font-semibold mb-1">
+            Cancelación no disponible
+        </p>
+
+        {{ motivoBloqueoCancelacion }}
+
+    </div>
+
+</section>
 
                             <!-- PRODUCTOS -->
                             <h3 class="font-bold text-gray-800
@@ -954,7 +1383,36 @@ async function guardarPago(confirmado = false) {
     <p v-if="!cotizacionBloqueada && pedidoSeleccionado.tipo_pedido === 'personalizado' && pedidoSeleccionado.estado !== 'cancelado' && Number(pedidoSeleccionado.anticipo_requerido) > 0" class="bg-blue-50 text-blue-800 rounded-lg p-3 text-sm">{{ anticipoFaltante > 0 ? 'Falta confirmar del anticipo: ' + moneda(anticipoFaltante) : 'Anticipo completado' }}</p>
     <p v-if="mensajePago" role="status" class="text-green-700 text-sm">{{ mensajePago }}</p>
     <p v-if="errorPago" role="alert" class="text-red-600 text-sm">{{ errorPago }}</p>
-    <button v-if="puedeRegistrarPago && !formularioPagoAbierto" type="button" @click="abrirFormularioPago" :disabled="procesandoPago " class="bg-pink-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">+ Registrar pago</button>
+    <button
+    v-if="puedeRegistrarPago && !formularioPagoAbierto"
+    type="button"
+    @click="abrirFormularioPago"
+    :disabled="
+        procesandoPago ||
+        consultandoTerminos ||
+        procesandoTerminos ||
+        modalTerminos ||
+        modalCancelacion ||
+        procesandoCancelacion ||
+        !!confirmacion
+    "
+    class="bg-pink-600 hover:bg-pink-700
+           text-white rounded-xl px-4 py-2
+           disabled:opacity-50
+           flex items-center gap-2"
+>
+
+    <LoaderCircle
+        v-if="consultandoTerminos"
+        :size="18"
+        class="animate-spin"
+    />
+
+    {{ consultandoTerminos
+        ? 'Consultando términos...'
+        : '+ Registrar pago' }}
+
+</button>
     <form v-if="formularioPagoAbierto && puedeRegistrarPago" @submit.prevent="guardarPago" class="space-y-3">
         <fieldset :disabled="procesandoPago " class="grid sm:grid-cols-2 gap-3">
             <label class="text-sm">Cuota (opcional)<select v-model="formularioPago.cuota_id" class="block w-full border rounded-lg p-2"><option value="">Pago general del pedido</option><option v-for="c in cuotasDisponibles" :key="c.id" :value="c.id">Cuota {{ c.numero_cuota }} — {{ moneda(c.disponible) }}</option></select></label>
@@ -1068,7 +1526,353 @@ async function guardarPago(confirmado = false) {
                     </div>
                 </section>
             </div>
-        </Teleport>
+            <!-- MODAL DE CANCELACIÓN DEL CLIENTE -->
+<div
+    v-if="modalCancelacion"
+    class="fixed inset-0 z-[80] bg-black/50
+           flex items-center justify-center p-4"
+    @click.self="cerrarModalCancelacion"
+    @keydown.esc.stop="cerrarModalCancelacion"
+>
+
+    <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="titulo-cancelacion"
+        class="bg-white rounded-2xl p-6 w-full max-w-lg
+               max-h-[90vh] overflow-y-auto space-y-4 shadow-xl"
+    >
+
+        <!-- ENCABEZADO -->
+        <header class="flex items-center justify-between">
+
+            <h2
+                id="titulo-cancelacion"
+                class="text-xl font-bold text-pink-600
+                       flex items-center gap-2"
+            >
+                <XCircle :size="25" />
+
+                Cancelar mi pedido
+            </h2>
+
+            <button
+                type="button"
+                aria-label="Cerrar"
+                @click="cerrarModalCancelacion"
+                :disabled="procesandoCancelacion"
+                class="text-gray-500 hover:text-pink-600"
+            >
+                <X :size="24" />
+            </button>
+
+        </header>
+
+        <!-- INFORMACIÓN DEL PEDIDO -->
+        <div class="bg-pink-50 rounded-xl p-4 text-sm space-y-2">
+
+            <p>
+                <strong>Pedido:</strong>
+                #{{ pedidoSeleccionado?.id }}
+            </p>
+
+            <p>
+                <strong>Tipo:</strong>
+                {{ tipoPedido(pedidoSeleccionado?.tipo_pedido) }}
+            </p>
+
+            <p>
+                <strong>Total:</strong>
+                {{ moneda(pedidoSeleccionado?.total) }}
+            </p>
+
+        </div>
+
+        <!-- ADVERTENCIA -->
+        <div class="bg-amber-50 text-amber-800 rounded-xl p-3 text-sm">
+
+            ¿Estás segura de cancelar tu pedido?
+            Esta acción no se puede deshacer.
+
+        </div>
+
+        <!-- FORMULARIO -->
+        <form
+            @submit.prevent="confirmarCancelacionPedido"
+            class="space-y-4"
+        >
+
+            <div>
+
+                <label
+                    for="motivo-cancelacion"
+                    class="block font-semibold text-sm mb-2"
+                >
+                    Motivo de cancelación
+                    <span class="text-red-500">*</span>
+                </label>
+
+                <textarea
+                    id="motivo-cancelacion"
+                    v-model="motivoCancelacion"
+                    rows="4"
+                    maxlength="1000"
+                    required
+                    :disabled="procesandoCancelacion"
+                    placeholder="Contanos por qué deseas cancelar tu pedido..."
+                    class="w-full border border-pink-200
+                           rounded-xl p-3 outline-none
+                           focus:ring-2 focus:ring-pink-300
+                           resize-none text-sm"
+                ></textarea>
+
+                <p class="text-xs text-gray-500 text-right mt-1">
+                    {{ motivoCancelacion.length }}/1000 caracteres
+                </p>
+
+            </div>
+
+            <!-- MENSAJE DE ERROR -->
+            <p
+                v-if="errorCancelacion"
+                role="alert"
+                class="bg-red-50 text-red-600 rounded-xl p-3 text-sm"
+            >
+                {{ errorCancelacion }}
+            </p>
+
+            <!-- BOTONES -->
+            <div class="flex gap-3">
+
+                <button
+                    type="button"
+                    @click="cerrarModalCancelacion"
+                    :disabled="procesandoCancelacion"
+                    class="flex-1 border rounded-xl p-3
+                           text-gray-600 hover:bg-gray-50"
+                >
+                    Volver
+                </button>
+
+                <button
+                    type="submit"
+                    :disabled="
+                        procesandoCancelacion ||
+                        !motivoCancelacion.trim() ||
+                        !puedeCancelarPedido
+                    "
+                    class="flex-1 bg-pink-600 hover:bg-pink-700
+                           text-white rounded-xl p-3 font-semibold
+                           disabled:opacity-50"
+                >
+                    {{ procesandoCancelacion
+                        ? 'Cancelando...'
+                        : 'Confirmar cancelación' }}
+                </button>
+
+            </div>
+
+        </form>
+
+    </section>
+
+</div>
+<!-- MODAL DE TÉRMINOS Y CONDICIONES - RF36 -->
+<div
+    v-if="modalTerminos && terminosAnticipo"
+    class="fixed inset-0 z-[90] bg-black/50
+           flex items-center justify-center p-4"
+    @click.self="cerrarModalTerminos"
+    @keydown.esc.stop="cerrarModalTerminos"
+>
+
+    <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="titulo-terminos"
+        class="bg-white rounded-2xl w-full max-w-lg
+               max-h-[90vh] overflow-y-auto shadow-xl"
+    >
+
+        <!-- ENCABEZADO -->
+        <header class="bg-pink-50 border-b border-pink-100
+                       rounded-t-2xl p-5 flex justify-between
+                       items-center gap-3">
+
+            <div>
+                <h2
+                    id="titulo-terminos"
+                    class="text-xl font-bold text-pink-700"
+                >
+                    {{ terminosAnticipo.titulo }}
+                </h2>
+
+                <p class="text-sm text-gray-500 mt-1">
+                    Pedido personalizado #{{ terminosAnticipo.pedido_id }}
+                </p>
+            </div>
+
+            <button
+                type="button"
+                aria-label="Cerrar términos"
+                @click="cerrarModalTerminos"
+                :disabled="procesandoTerminos"
+                class="text-gray-500 hover:text-pink-600"
+            >
+                <X :size="24" />
+            </button>
+
+        </header>
+
+        <div class="p-5 space-y-5">
+
+            <!-- INFORMACIÓN DEL ANTICIPO -->
+            <div class="grid grid-cols-2 gap-3">
+
+                <div class="bg-gray-50 rounded-xl p-4">
+
+                    <p class="text-xs text-gray-500">
+                        Total del pedido
+                    </p>
+
+                    <p class="text-xl font-bold text-gray-800">
+                        {{ moneda(terminosAnticipo.total) }}
+                    </p>
+
+                </div>
+
+                <div class="bg-pink-50 rounded-xl p-4">
+
+                    <p class="text-xs text-pink-600">
+                        Anticipo requerido (50%)
+                    </p>
+
+                    <p class="text-xl font-bold text-pink-700">
+                        {{ moneda(terminosAnticipo.anticipo_requerido) }}
+                    </p>
+
+                </div>
+
+            </div>
+
+            <!-- ADVERTENCIA -->
+            <div class="bg-amber-50 border border-amber-200
+                        rounded-xl p-4 text-sm text-amber-800">
+
+                <p class="font-bold mb-1">
+                    Información importante
+                </p>
+
+                <p>
+                    Antes de realizar tu transferencia, leé
+                    detenidamente las condiciones de tu
+                    pedido personalizado.
+                </p>
+
+            </div>
+
+            <!-- CONDICIONES OFICIALES -->
+            <div class="space-y-3">
+
+                <h3 class="font-semibold text-gray-800">
+                    Condiciones del anticipo
+                </h3>
+
+                <div
+                    v-for="(condicion, index) in terminosAnticipo.condiciones"
+                    :key="index"
+                    class="flex items-start gap-3 text-sm
+                           text-gray-600"
+                >
+
+                    <span class="flex-shrink-0 w-6 h-6
+                                 rounded-full bg-pink-100
+                                 text-pink-700 flex items-center
+                                 justify-center font-semibold">
+
+                        {{ index + 1 }}
+
+                    </span>
+
+                    <p>{{ condicion }}</p>
+
+                </div>
+
+            </div>
+
+            <!-- ACEPTACIÓN -->
+            <label class="flex items-start gap-3 p-4
+                          border border-pink-200 rounded-xl
+                          bg-pink-50 cursor-pointer">
+
+                <input
+                    v-model="terminosAceptados"
+                    type="checkbox"
+                    :disabled="procesandoTerminos"
+                    class="w-5 h-5 mt-0.5 accent-pink-600"
+                />
+
+                <span class="text-sm font-medium text-gray-700">
+
+                    He leído y acepto los términos y
+                    condiciones del anticipo de mi
+                    pedido personalizado.
+
+                </span>
+
+            </label>
+
+            <!-- VERSIÓN DE LOS TÉRMINOS -->
+            <p class="text-xs text-gray-400">
+                Versión: {{ terminosAnticipo.version }}
+            </p>
+
+            <!-- MENSAJE DE ERROR -->
+            <p
+                v-if="errorTerminos"
+                role="alert"
+                class="bg-red-50 text-red-600
+                       rounded-xl p-3 text-sm"
+            >
+                {{ errorTerminos }}
+            </p>
+
+            <!-- BOTONES -->
+            <div class="flex gap-3">
+
+                <button
+                    type="button"
+                    @click="cerrarModalTerminos"
+                    :disabled="procesandoTerminos"
+                    class="flex-1 border border-gray-200
+                           rounded-xl p-3 text-gray-600
+                           hover:bg-gray-50"
+                >
+                    Volver
+                </button>
+
+                <button
+                    type="button"
+                    @click="confirmarTerminosAnticipo"
+                    :disabled="!terminosAceptados || procesandoTerminos"
+                    class="flex-1 bg-pink-600 hover:bg-pink-700
+                           text-white rounded-xl p-3 font-semibold
+                           disabled:opacity-50
+                           disabled:cursor-not-allowed"
+                >
+                    {{ procesandoTerminos
+                        ? 'Guardando...'
+                        : 'Aceptar y continuar' }}
+                </button>
+
+            </div>
+
+        </div>
+
+    </section>
+
+</div>
+     </Teleport>
 
     </div>
 </template>

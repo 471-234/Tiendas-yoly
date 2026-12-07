@@ -51,8 +51,11 @@ const agregarCarrito = (producto) => {
         });
     }
 
-    cerrarModal();
-    carritoAbierto.value = true;
+        console.log('Producto agregado:', producto);
+        console.log('Productos en el carrito:', carrito.value);
+
+        cerrarModal();
+        carritoAbierto.value = true;
 };
 
 const cambiarCantidad = (id, cambio) => {
