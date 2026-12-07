@@ -48,3 +48,10 @@ export const obtenerCalendario = async (desde, hasta) => {
 
     return respuesta.data;
 };
+
+// REGISTRAR NUEVO PEDIDO
+export const crearPedido = async (datos) => {
+    const respuesta = await api.post('/pedidos', datos);
+
+    return respuesta.data;
+};

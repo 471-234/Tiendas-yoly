@@ -1,4 +1,5 @@
 <script setup>
+import CarritoCompras from '../components/CarritoCompras.vue';
 import { ref, computed, onMounted } from 'vue';
 import axios from 'axios';
 import { usuario, token, cerrarSesion, obtenerUsuario, limpiarSesion } from '../Services/auth.js';
@@ -7,6 +8,76 @@ import {
     UserRound, ChevronRight, LogIn, LogOut,
     UserRoundPlus, LayoutDashboard, PackageSearch
 } from 'lucide-vue-next';
+
+const carrito = ref([]);
+const carritoAbierto = ref(false);
+
+const cantidadCarrito = computed(() =>
+    carrito.value.reduce(
+        (total, item) => total + item.unidades,
+        0
+    )
+);
+
+const agregarCarrito = (producto) => {
+
+    if (
+        !producto || usuario.value?.role === 'admin' ||
+        producto.estado !== 'disponible' ||
+        !(Number(producto.cantidad) > 0)
+    ) {
+        return;
+    }
+
+    const existente = carrito.value.find(
+        item => item.id === producto.id
+    );
+
+    if (existente) {
+
+        if (existente.unidades < Number(producto.cantidad)) {
+            existente.unidades++;
+        }
+
+    } else {
+
+        carrito.value.push({
+            ...producto,
+            unidades: 1
+        });
+    }
+
+    cerrarModal();
+    carritoAbierto.value = true;
+};
+
+const cambiarCantidad = (id, cambio) => {
+
+    const item = carrito.value.find(
+        producto => producto.id === id
+    );
+
+    if (!item) return;
+
+    const nuevaCantidad = item.unidades + cambio;
+
+    if (
+        nuevaCantidad >= 1 &&
+        nuevaCantidad <= Number(item.cantidad)
+    ) {
+        item.unidades = nuevaCantidad;
+    }
+};
+
+const eliminarCarrito = (id) => {
+    carrito.value = carrito.value.filter(
+        item => item.id !== id
+    );
+};
+
+const completarCompra = () => {
+    carrito.value = [];
+};
 
 const cuentaAbierta = ref(false);
 const cerrandoSesion = ref(false);
@@ -488,7 +559,16 @@ onMounted(() => {
                                     </span>
                                 </div>
                             </div>
-                            <button @click="cerrarModal" class="w-full mt-6 bg-pink-500 hover:bg-pink-600 text-white py-3 rounded-xl font-semibold transition">
+                            <button
+                                v-if="usuario?.role !== 'admin'"
+                                type="button"
+                                @click="agregarCarrito(productoSeleccionado)"
+                                :disabled="productoSeleccionado.estado !== 'disponible' || !(Number(productoSeleccionado.cantidad) > 0)"
+                                class="w-full mt-6 bg-pink-500 hover:bg-pink-600 text-white py-3 rounded-xl font-semibold disabled:opacity-50"
+                            >
+                                Agregar al carrito
+                            </button>
+                            <button @click="cerrarModal" class="w-full mt-3 border border-pink-500 text-pink-600 py-3 rounded-xl font-semibold transition">
                                 Continuar explorando
                             </button>
                         </div>
@@ -497,5 +577,24 @@ onMounted(() => {
             </div>
         </Teleport>
 
+        <!-- CARRITO DE COMPRAS -->
+        <button
+            v-if="usuario?.role !== 'admin'"
+            type="button"
+            @click="carritoAbierto = true"
+            class="fixed bottom-6 right-6 z-40 bg-pink-500 hover:bg-pink-600 text-white rounded-full shadow-xl px-5 py-4 flex items-center gap-2"
+        >
+            <ShoppingBag :size="22" />
+            Carrito ({{ cantidadCarrito }})
+        </button>
+
+        <CarritoCompras
+            v-if="carritoAbierto && usuario?.role !== 'admin'"
+            :items="carrito"
+            @cerrar="carritoAbierto = false"
+            @eliminar="eliminarCarrito"
+            @cantidad="cambiarCantidad"
+            @completado="completarCompra"
+        />
     </div>
 </template>

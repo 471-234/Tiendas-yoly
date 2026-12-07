@@ -7,6 +7,9 @@ use App\Models\Pedido;
 use App\Models\Cliente;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use App\Models\Producto;
 
 class PedidoController extends Controller
 {
@@ -49,63 +52,143 @@ class PedidoController extends Controller
     }
 
     // CREAR PEDIDO
-    public function store(Request $request)
-    {
-        //Esto permite reconocer al usuario cuando envía un token y seguir admitiendo invitados cuando no lo envían.
-       $usuario = $request->user('sanctum');
+public function store(Request $request)
+{
+    $usuario = $request->user('sanctum');
 
-        $datos = $request->validate([
-            'tipo_pedido' => 'required|in:normal,personalizado',
-            'cliente_id' => 'nullable|exists:clientes,id',
-            'cliente' => 'nullable|array',
-            'cliente.nombre' => 'required_without:cliente_id|string|max:255',
-            'cliente.apellido' => 'required_without:cliente_id|string|max:255',
-            'cliente.telefono' => 'required_without:cliente_id|string|max:30',
-            'cliente.email' => 'nullable|email|max:255',
-            'cliente.direccion' => 'required_without:cliente_id|string',
-        ]);
+    $datos = $request->validate([
+        'tipo_pedido' => 'required|in:normal,personalizado',
+        'cliente_id' => 'nullable|exists:clientes,id',
+        'cliente' => 'nullable|array',
+        'cliente.nombre' => 'nullable|string|max:255',
+        'cliente.apellido' => 'nullable|string|max:255',
+        'cliente.telefono' => 'nullable|string|max:30',
+        'cliente.email' => 'nullable|email|max:255',
+        'cliente.direccion' => 'nullable|string',
 
+        'detalles' => 'required|array|min:1',
+        'detalles.*.producto_id' => 'exclude_unless:tipo_pedido,normal|required|integer|distinct|exists:productos,id',
+        'detalles.*.nombre_producto' => 'exclude_unless:tipo_pedido,personalizado|required|string|max:255',
+        'detalles.*.descripcion' => 'exclude_unless:tipo_pedido,personalizado|required|string|max:3000',
+        'detalles.*.enlace_referencia' => 'exclude_unless:tipo_pedido,personalizado|nullable|url:http,https|max:2000',
+        'detalles.*.referencia_imagen' => 'exclude_unless:tipo_pedido,personalizado|nullable|image|mimes:jpg,jpeg,png,webp|max:5120',
+        'detalles.*.cantidad' => 'required|integer|min:1',
+    ]);
+
+    return DB::transaction(function () use ($request, $usuario, $datos) {
+
+        // CLIENTE REGISTRADO
         if ($usuario && $usuario->role !== 'admin') {
-            $cliente = Cliente::where('user_id', $usuario->id)->first();
+
+            $cliente = Cliente::where(
+                'user_id', $usuario->id
+            )->first();
 
             if (!$cliente) {
-                return response()->json([
-                    'message' => 'No se encontró el perfil del cliente.'
-                ], 422);
+                throw ValidationException::withMessages([
+                    'cliente' => 'No se encontró el perfil del cliente.'
+                ]);
             }
+
+        // ADMINISTRADOR
         } elseif ($usuario && $usuario->role === 'admin') {
-            if (empty($datos['cliente_id'])) {
-                return response()->json([
-                    'message' => 'Debe indicar el cliente del pedido.'
-                ], 422);
-            }
+
+            $request->validate([
+                'cliente_id' => 'required|exists:clientes,id'
+            ]);
 
             $cliente = Cliente::findOrFail($datos['cliente_id']);
-        } else {
-            if (empty($datos['cliente'])) {
-                return response()->json([
-                    'message' => 'Debe proporcionar los datos del cliente.'
-                ], 422);
-            }
 
-            $cliente = Cliente::create($datos['cliente']);
+        // CLIENTE INVITADO
+        } else {
+
+            $invitado = $request->validate([
+                'cliente.nombre' => 'required|string|max:255',
+                'cliente.apellido' => 'required|string|max:255',
+                'cliente.telefono' => 'required|string|max:30',
+                'cliente.email' => 'nullable|email|max:255',
+                'cliente.direccion' => 'required|string',
+            ]);
+
+            $cliente = Cliente::create($invitado['cliente']);
         }
 
+        // REGISTRAR PEDIDO
         $pedido = Pedido::create([
             'cliente_id' => $cliente->id,
             'tipo_pedido' => $datos['tipo_pedido'],
             'fecha_pedido' => now(),
             'total' => 0,
             'anticipo_requerido' => 0,
-            'estado' => 'pendiente_pago',
+            'estado' => $datos['tipo_pedido'] === 'personalizado' ? 'pendiente_cotizacion' : 'pendiente_pago',
             'codigo_seguimiento' => strtoupper(Str::random(12)),
         ]);
 
+        $total = 0;
+
+        // REGISTRAR PRODUCTOS DEL CATÁLOGO
+        if ($datos['tipo_pedido'] === 'normal') {
+
+            foreach ($datos['detalles'] as $item) {
+
+                $producto = Producto::lockForUpdate()
+                    ->findOrFail($item['producto_id']);
+
+                if (
+                    $producto->estado !== 'disponible' ||
+                    $producto->cantidad < $item['cantidad']
+                ) {
+                    throw ValidationException::withMessages([
+                        'detalles' => "No hay suficientes existencias de {$producto->nombre}."
+                    ]);
+                }
+
+                $subtotal = round(
+                    $producto->precio * $item['cantidad'], 2
+                );
+
+                $pedido->detalles()->create([
+                    'producto_id' => $producto->id,
+                    'nombre_producto' => $producto->nombre,
+                    'descripcion' => $producto->descripcion,
+                    'cantidad' => $item['cantidad'],
+                    'precio_unitario' => $producto->precio,
+                    'subtotal' => $subtotal,
+                ]);
+
+                $total += $subtotal;
+            }
+
+            $pedido->update([
+                'total' => round($total, 2),
+            ]);
+        }
+
+        if ($datos['tipo_pedido'] === 'personalizado') {
+            foreach ($datos['detalles'] as $item) {
+                $pedido->detalles()->create([
+                    'producto_id' => null,
+                    'nombre_producto' => $item['nombre_producto'],
+                    'descripcion' => $item['descripcion'],
+                    'cantidad' => $item['cantidad'],
+                    'precio_unitario' => 0,
+                    'subtotal' => 0,
+                    'enlace_referencia' => $item['enlace_referencia'] ?? null,
+                    'referencia_imagen' => isset($item['referencia_imagen'])
+                        ? $item['referencia_imagen']->store('referencias-pedidos', 'local')
+                        : null,
+                ]);
+            }
+        }
+
         return response()->json([
-            'message' => 'Pedido creado correctamente.',
-            'pedido' => $pedido
+            'message' => $datos['tipo_pedido'] === 'personalizado'
+                ? 'Solicitud personalizada registrada correctamente.'
+                : 'Pedido creado correctamente.',
+            'pedido' => $pedido->fresh(['cliente', 'detalles']),
         ], 201);
-    }
+    });
+}
 
 
 
@@ -125,6 +208,10 @@ public function actualizarEstado(Request $request, $id)
     ]);
 
     $pedido = Pedido::findOrFail($id);
+
+    if ($pedido->estado === 'pendiente_cotizacion') {
+        return response()->json(['message' => 'Primero debe completarse la cotización.'], 422);
+    }
 
     // No permitir modificar pedidos que ya finalizaron.
     if (in_array($pedido->estado, ['entregado', 'cancelado'])) {
