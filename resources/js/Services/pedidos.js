@@ -16,6 +16,13 @@ export const listarPedidos = async () => {
     return respuesta.data;
 };
 
+// CONSULTAR RESUMEN DE PEDIDOS POR ESTADO
+export const obtenerResumenPedidos = async () => {
+    const respuesta = await api.get('/pedidos/resumen');
+
+    return respuesta.data;
+};
+
 // CONSULTAR UN PEDIDO
 export const obtenerPedido = async (id) => {
     const respuesta = await api.get(`/pedidos/${id}`);
@@ -29,6 +36,29 @@ export const obtenerFinanzasPedido = async (id) => {
 
     return respuesta.data;
 };
+
+
+// ASIGNAR O ACTUALIZAR FECHA DE ENTREGA
+export const actualizarFechaEntrega = async (id, fecha) => {
+    const respuesta = await api.put(
+        `/pedidos/${id}/fecha-entrega`,
+        {
+            fecha_entrega_prevista: fecha
+        }
+    );
+
+    return respuesta.data;
+};
+
+// CONSULTAR FECHA DE ENTREGA
+export const consultarFechaEntrega = async (id) => {
+    const respuesta = await api.get(
+        `/pedidos/${id}/fecha-entrega`
+    );
+
+    return respuesta.data;
+};
+
 
 // CONSULTAR AGENDA ADMINISTRATIVA
 export const obtenerAgenda = async () => {

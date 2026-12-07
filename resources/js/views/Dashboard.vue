@@ -1,4 +1,3 @@
-
 <script setup>
 import { ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
@@ -15,7 +14,8 @@ import {
     X,
     LayoutDashboard,
     ChevronRight,
-    LoaderCircle
+    LoaderCircle,
+    Share2
 } from 'lucide-vue-next';
 
 import {
@@ -196,6 +196,17 @@ const salir = async () => {
                 >
                     <CalendarDays :size="20" />
                     Agenda
+                </RouterLink>
+
+                <!-- Redes sociales -->
+                <RouterLink
+                    to="/redes-sociales"
+                    @click="cerrarMenu"
+                    class="w-full flex items-center gap-3 p-3 rounded-xl
+                           text-gray-600 hover:bg-pink-50"
+                >
+                    <Share2 :size="20" />
+                    Redes sociales
                 </RouterLink>
 
                 <div class="border-t border-pink-100 my-4"></div>
@@ -472,6 +483,31 @@ const salir = async () => {
 
                         <p class="text-xs text-pink-500 font-medium mt-4">
                             Ver agenda administrativa
+                        </p>
+                    </RouterLink>
+
+                    <!-- Redes sociales -->
+                    <RouterLink
+                        to="/redes-sociales"
+                        class="block bg-white rounded-2xl p-5 sm:p-6
+                               shadow-sm border border-pink-100
+                               hover:shadow-md hover:border-pink-300
+                               transition-all"
+                    >
+                        <div class="flex items-center justify-between mb-5">
+                            <div class="bg-pink-100 p-3 rounded-xl">
+                                <Share2 class="text-pink-600" :size="25" />
+                            </div>
+                            <ChevronRight class="text-pink-400" :size="20" />
+                        </div>
+                        <h3 class="font-semibold text-gray-800">
+                            Redes sociales
+                        </h3>
+                        <p class="text-sm text-gray-400 mt-1">
+                            Administra los enlaces y medios de contacto de tu tienda.
+                        </p>
+                        <p class="text-xs text-pink-500 font-medium mt-4">
+                            Administrar redes sociales
                         </p>
                     </RouterLink>
 

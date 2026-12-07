@@ -1,3 +1,4 @@
+
 import axios from 'axios';
 import { ref } from 'vue';
 
@@ -16,7 +17,7 @@ const api = axios.create({
     },
 });
 
-// token a las solicitudes protegidas
+// Agregar token a las solicitudes protegidas
 api.interceptors.request.use((config) => {
     if (token.value) {
         config.headers.Authorization = `Bearer ${token.value}`;
@@ -66,7 +67,7 @@ export async function cerrarSesion() {
     limpiarSesion();
 }
 
-//  usuario autenticado
+// Obtener usuario autenticado
 export async function obtenerUsuario() {
     const respuesta = await api.get('/user');
 
@@ -80,12 +81,12 @@ export async function obtenerUsuario() {
     return usuario.value;
 }
 
-// existe una sesin
+// Verificar si existe una sesión
 export function estaAutenticado() {
     return !!token.value;
 }
 
-// verifac si el usuario es administrador
+// Verificar si el usuario es administrador
 export function esAdministrador() {
     return usuario.value?.role === 'admin';
 }

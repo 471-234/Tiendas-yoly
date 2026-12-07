@@ -12,20 +12,21 @@ use App\Http\Controllers\Api\DetallePedidoController;
 use App\Http\Controllers\Api\CuotaController;
 use App\Http\Controllers\Api\PagoController;
 use App\Http\Controllers\Api\AceptacionTerminoController;
+use App\Http\Controllers\Api\ConfiguracionTiendaController;
 
 Route::get('/user', function (Request $request) {
     return $request->user();
 })->middleware('auth:sanctum');
 
 // RUTAS PUBLICAS DE AUTENTICACION
-Route::post('/registro', [AuthController::class, 'registro']);
-Route::post('/login', [AuthController::class, 'login']);
+Route::post('/registro', [AuthController::class, 'registro']) ->middleware('throttle:5,1');
+Route::post('/login', [AuthController::class, 'login'])    ->middleware('throttle:5,1');
 
 // Cerrar sesión
 Route::post('/logout', [AuthController::class, 'logout'])
     ->middleware('auth:sanctum');
 
-
+    
 //  CONSULTAS PUBLICAS DEL CATALOGO
 
 // Categorías
@@ -42,11 +43,19 @@ Route::get('/imagenes/{id}', [ProductoImagenController::class, 'show']);
 
 // Seguimiento de pedidos
 // Route::get('/pedidos/seguimiento/{codigo}', [PedidoController::class, 'seguimiento'])
-Route::get('/pedidos/seguimiento/{codigo}', [PedidoController::class, 'seguimiento']) ->middleware('throttle:10,1');;
+Route::get('/pedidos/seguimiento/{codigo}', [PedidoController::class, 'seguimiento']) ->middleware('throttle:10,1');
 
 // REGISTRO DE PEDIDOS Y ACEPTACIÓN DE TÉRMINOS
 Route::post('/pedidos', [PedidoController::class, 'store']);
 Route::post('/aceptaciones-terminos', [AceptacionTerminoController::class, 'store']);
+
+
+   // CONSULTA PUBLICA DE REDES SOCIALES
+    Route::get('/redes-sociales', [
+        ConfiguracionTiendaController::class, 'publicas'
+    ]);
+
+
 
 // RUTAS PARA USUARIOS AUTENTICADOS
 Route::middleware('auth:sanctum')->group(function () {
@@ -62,7 +71,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/pedidos/{id}/finanzas', [PedidoController::class, 'finanzasPedido']) ->whereNumber('id');
 
     // DETALLES DE PEDIDOS
-   Route::get('/pedidos/{pedido_id}/detalles', [DetallePedidoController::class, 'index']);
+    Route::get('/pedidos/{pedido_id}/detalles', [DetallePedidoController::class, 'index']);
     Route::get('/detalles', [DetallePedidoController::class, 'index']);
     Route::get('/detalles/{id}', [DetallePedidoController::class, 'show']);
     Route::post('/detalles', [DetallePedidoController::class, 'store']);
@@ -77,6 +86,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/pagos', [PagoController::class, 'index']);
     Route::get('/pagos/{id}', [PagoController::class, 'show']);
     Route::post('/pagos', [PagoController::class, 'store']);
+    Route::get('/pagos/{id}/comprobante', [PagoController::class, 'descargarComprobante'])->whereNumber('id');
 
     // ACEPTACIONES DE TÉRMINOS
     Route::get('/aceptaciones-terminos', [AceptacionTerminoController::class, 'index']);
@@ -91,6 +101,7 @@ Route::middleware('auth:sanctum')->group(function () {
         ClienteController::class, 'actualizarMiPerfil'
     ]);
 
+ 
 
 });
 
@@ -159,6 +170,25 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
     // CALENDARIO
     Route::get('/calendario', [PedidoController::class, 'calendario']);
 
+
+
+
+    // ADMINISTRACION DE REDES SOCIALES
+    Route::get('/admin/redes-sociales', [
+        ConfiguracionTiendaController::class, 'index'
+    ]);
+
+    Route::post('/admin/redes-sociales', [
+        ConfiguracionTiendaController::class, 'store'
+    ]);
+
+    Route::put('/admin/redes-sociales/{id}', [
+        ConfiguracionTiendaController::class, 'update'
+    ])->whereNumber('id');
+
+    Route::delete('/admin/redes-sociales/{id}', [
+        ConfiguracionTiendaController::class, 'destroy'
+    ])->whereNumber('id');
 
 
 });

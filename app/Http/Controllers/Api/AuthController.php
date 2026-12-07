@@ -9,6 +9,7 @@ use App\Models\Cliente;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
 
+
 class AuthController extends Controller
 {
     // REGISTRO DE CLIENTES
@@ -76,7 +77,7 @@ class AuthController extends Controller
         ]);
     }
 
-    // CERRAR SESION 
+    // CERRAR SESION
     public function logout(Request $request)
     {
         $request->user()->currentAccessToken()->delete();
@@ -85,6 +86,5 @@ class AuthController extends Controller
             'mensaje' => 'Sesión cerrada correctamente.',
         ]);
     }
-}
 
-
+    }

@@ -108,9 +108,15 @@ class PagoController extends Controller
 
         $comprobante = null;
 
-        if ($request->hasFile('comprobante_archivo')) {
+       if ($request->hasFile('comprobante_archivo')) {
             $comprobante = $request->file('comprobante_archivo')
-                ->store('comprobantes', 'public');
+                ->store('comprobantes', 'local');
+
+            if (!$comprobante) {
+                return response()->json([
+                    'message' => 'No se pudo guardar el comprobante.'
+                ], 500);
+            }
         }
 
         $pago = Pago::create([
@@ -239,5 +245,36 @@ class PagoController extends Controller
         return $pedido->cliente()
             ->where('user_id', $usuario->id)
             ->exists();
+    }
+
+
+    // DESCARGAR COMPROBANTE DE PAGO
+    public function descargarComprobante(Request $request, $id)
+    {
+        $pago = Pago::with('pedido')->findOrFail($id);
+
+        // Verificar que sea administrador o propietario del pedido
+        if (!$this->puedeVer($request, $pago->pedido)) {
+            return response()->json([
+                'message' => 'No autorizado.'
+            ], 403);
+        }
+
+        // Verificar que exista un comprobante
+        if (
+            !$pago->comprobante ||
+            !Storage::disk('local')->exists($pago->comprobante)
+        ) {
+            return response()->json([
+                'message' => 'Comprobante no encontrado.'
+            ], 404);
+        }
+
+        // Descargar el archivo de manera segura
+        return Storage::disk('local')->download(
+            $pago->comprobante,
+            null,
+            ['Cache-Control' => 'private, no-store']
+        );
     }
 }

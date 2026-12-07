@@ -150,6 +150,102 @@ public function actualizarEstado(Request $request, $id)
     ], 200);
 }
 
+    // RESUMEN DE PEDIDOS POR ESTADO
+    public function resumenEstados(Request $request)
+    {
+        // Verificar que el usuario sea administrador
+        if ($request->user()?->role !== 'admin') {
+            return response()->json([
+                'message' => 'No autorizado.'
+            ], 403);
+        }
+
+        // Estados disponibles en el sistema
+        $estados = [
+            'pendiente_pago',
+            'anticipo_recibido',
+            'solicitado_proveedor',
+            'recibido_tienda',
+            'listo_entrega',
+            'entregado',
+            'cancelado'
+        ];
+
+        // Consultar la cantidad de pedidos por estado
+        $conteos = Pedido::selectRaw('estado, COUNT(*) as cantidad')
+            ->groupBy('estado')
+            ->pluck('cantidad', 'estado');
+
+        $resumen = [];
+
+        // Mostrar todos los estados, incluso si tienen cero pedidos
+        foreach ($estados as $estado) {
+            $resumen[$estado] = (int) ($conteos[$estado] ?? 0);
+        }
+
+        return response()->json([
+            'message' => 'Resumen de pedidos consultado correctamente.',
+            'total_pedidos' => (int) $conteos->sum(),
+            'resumen' => $resumen
+        ], 200);
+    }
+
+ 
+     
+    // ASIGNAR O ACTUALIZAR FECHA DE ENTREGA (ADMIN)
+    public function actualizarFechaEntrega(Request $request, $id)
+    {
+        // Verificar permisos de administrador
+        if ($request->user()?->role !== 'admin') {
+            return response()->json([
+                'message' => 'No autorizado.'
+            ], 403);
+        }
+
+        // Buscar el pedido
+        $pedido = Pedido::findOrFail($id);
+
+        // Impedir cambios en pedidos finalizados
+        if (in_array($pedido->estado, ['entregado', 'cancelado'])) {
+            return response()->json([
+                'message' => 'No se puede modificar la fecha de entrega de un pedido entregado o cancelado.'
+            ], 422);
+        }
+
+        // Validar la fecha de entrega
+        $datos = $request->validate([
+            'fecha_entrega_prevista' => [
+                'required',
+                'date_format:Y-m-d',
+                'after_or_equal:today'
+            ],
+        ], [
+            'fecha_entrega_prevista.required' =>
+                'Debe indicar la fecha prevista de entrega.',
+
+            'fecha_entrega_prevista.date_format' =>
+                'La fecha debe tener el formato año-mes-día.',
+
+            'fecha_entrega_prevista.after_or_equal' =>
+                'La fecha de entrega no puede ser anterior al día actual.',
+        ]);
+
+        // Guardar la fecha de entrega
+        $pedido->fecha_entrega_prevista =
+            $datos['fecha_entrega_prevista'];
+
+        $pedido->save();
+
+        return response()->json([
+            'message' => 'Fecha de entrega actualizada correctamente.',
+            'pedido' => $pedido
+        ], 200);
+    }
+
+ 
+
+
+
     // CONSULTAR FECHA DE ENTREGA
     public function consultarFechaEntrega($id)
     {
