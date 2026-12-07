@@ -8,11 +8,13 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('pedidos', function (Blueprint $table) {
-            $table->date('fecha_entrega_prevista')
-                ->nullable()
-                ->after('fecha_pedido');
-        });
+       if (!Schema::hasColumn('pedidos', 'fecha_entrega_prevista')) {
+            Schema::table('pedidos', function (Blueprint $table) {
+                $table->date('fecha_entrega_prevista')
+                    ->nullable()
+                    ->after('fecha_pedido');
+            });
+        }
     }
 
     public function down(): void
