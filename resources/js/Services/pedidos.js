@@ -107,3 +107,31 @@ export const obtenerReferenciaImagen = async (pedidoId, detalleId) => {
 
     return respuesta.data;
 };
+
+// REGISTRAR COTIZACIÓN (ADMIN)
+export const cotizarPedido = async (id, datos) => {
+    const respuesta = await api.put(
+        `/pedidos/${id}/cotizar`,
+        datos
+    );
+
+    return respuesta.data;
+};
+
+// ACEPTAR COTIZACIÓN (CLIENTE)
+export const aceptarCotizacion = async (id) => {
+    const respuesta = await api.put(
+        `/pedidos/${id}/cotizacion/aceptar`
+    );
+
+    return respuesta.data;
+};
+
+// RECHAZAR COTIZACIÓN (CLIENTE)
+export const rechazarCotizacion = async (id) => {
+    const respuesta = await api.put(
+        `/pedidos/${id}/cotizacion/rechazar`
+    );
+
+    return respuesta.data;
+};

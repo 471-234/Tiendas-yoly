@@ -19,59 +19,89 @@ Route::get('/user', function (Request $request) {
 })->middleware('auth:sanctum');
 
 // RUTAS PUBLICAS DE AUTENTICACION
-Route::post('/registro', [AuthController::class, 'registro']) ->middleware('throttle:5,1');
-Route::post('/login', [AuthController::class, 'login'])    ->middleware('throttle:5,1');
 
-// Cerrar sesión
+Route::post('/registro', [AuthController::class, 'registro'])
+    ->middleware('throttle:5,1');
+
+Route::post('/login', [AuthController::class, 'login'])
+    ->middleware('throttle:5,1');
+
+// CERRAR SESION
+
 Route::post('/logout', [AuthController::class, 'logout'])
     ->middleware('auth:sanctum');
 
-    
-//  CONSULTAS PUBLICAS DEL CATALOGO
+// CONSULTAS PUBLICAS DEL CATALOGO
 
-// Categorías
+// CATEGORIAS
 Route::get('/categorias', [CategoriaController::class, 'index']);
 Route::get('/categorias/{id}', [CategoriaController::class, 'show']);
 
-// Productos
+// PRODUCTOS
 Route::get('/productos', [ProductoController::class, 'index']);
 Route::get('/productos/{id}', [ProductoController::class, 'show']);
 
-// Imágenes de productos
-Route::get('/productos/{producto_id}/imagenes', [ProductoImagenController::class, 'index']);
-Route::get('/imagenes/{id}', [ProductoImagenController::class, 'show']);
+// IMAGENES DE PRODUCTOS
+Route::get('/productos/{producto_id}/imagenes', [
+    ProductoImagenController::class, 'index'
+]);
 
-// Seguimiento de pedidos
-// Route::get('/pedidos/seguimiento/{codigo}', [PedidoController::class, 'seguimiento'])
-Route::get('/pedidos/seguimiento/{codigo}', [PedidoController::class, 'seguimiento']) ->middleware('throttle:10,1');
+Route::get('/imagenes/{id}', [
+    ProductoImagenController::class, 'show'
+]);
 
-// REGISTRO DE PEDIDOS Y ACEPTACIÓN DE TÉRMINOS
+// SEGUIMIENTO DE PEDIDOS
+Route::get('/pedidos/seguimiento/{codigo}', [
+    PedidoController::class, 'seguimiento'
+])->middleware('throttle:10,1');
+
+// REGISTRO DE PEDIDOS Y ACEPTACION DE TERMINOS
 Route::post('/pedidos', [PedidoController::class, 'store']);
-Route::post('/aceptaciones-terminos', [AceptacionTerminoController::class, 'store']);
 
+Route::post('/aceptaciones-terminos', [
+    AceptacionTerminoController::class, 'store'
+]);
 
-   // CONSULTA PUBLICA DE REDES SOCIALES
-    Route::get('/redes-sociales', [
-        ConfiguracionTiendaController::class, 'publicas'
-    ]);
-
+// CONSULTA PUBLICA DE REDES SOCIALES
+Route::get('/redes-sociales', [
+    ConfiguracionTiendaController::class, 'publicas'
+]);
 
 
 // RUTAS PARA USUARIOS AUTENTICADOS
-Route::middleware('auth:sanctum')->group(function () {
 
-    // CLIENTES
-    // Route::get('/clientes', [ClienteController::class, 'index']);
-    // Route::get('/clientes/{id}', [ClienteController::class, 'show']);
+Route::middleware('auth:sanctum')->group(function () {
 
     // PEDIDOS
     Route::get('/pedidos', [PedidoController::class, 'index']);
-    Route::get('/pedidos/{id}', [PedidoController::class, 'show'])->whereNumber('id');
-    Route::put('/pedidos/{id}/cancelar', [PedidoController::class, 'cancelar']);
-    Route::get('/pedidos/{id}/finanzas', [PedidoController::class, 'finanzasPedido']) ->whereNumber('id');
+
+    Route::get('/pedidos/{id}', [
+        PedidoController::class, 'show'
+    ])->whereNumber('id');
+
+    Route::put('/pedidos/{id}/cancelar', [
+        PedidoController::class, 'cancelar'
+    ]);
+
+    Route::get('/pedidos/{id}/finanzas', [
+        PedidoController::class, 'finanzasPedido'
+    ])->whereNumber('id');
+
+    // ACEPTAR COTIZACION
+    Route::put('/pedidos/{id}/cotizacion/aceptar', [
+        PedidoController::class, 'aceptarCotizacion'
+    ])->whereNumber('id');
+
+    // RECHAZAR COTIZACION
+    Route::put('/pedidos/{id}/cotizacion/rechazar', [
+        PedidoController::class, 'rechazarCotizacion'
+    ])->whereNumber('id');
 
     // DETALLES DE PEDIDOS
-    Route::get('/pedidos/{pedido_id}/detalles', [DetallePedidoController::class, 'index']);
+    Route::get('/pedidos/{pedido_id}/detalles', [
+        DetallePedidoController::class, 'index'
+    ]);
+
     Route::get('/detalles', [DetallePedidoController::class, 'index']);
     Route::get('/detalles/{id}', [DetallePedidoController::class, 'show']);
     Route::post('/detalles', [DetallePedidoController::class, 'store']);
@@ -86,11 +116,19 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/pagos', [PagoController::class, 'index']);
     Route::get('/pagos/{id}', [PagoController::class, 'show']);
     Route::post('/pagos', [PagoController::class, 'store']);
-    Route::get('/pagos/{id}/comprobante', [PagoController::class, 'descargarComprobante'])->whereNumber('id');
 
-    // ACEPTACIONES DE TÉRMINOS
-    Route::get('/aceptaciones-terminos', [AceptacionTerminoController::class, 'index']);
-    Route::get('/aceptaciones-terminos/{id}', [AceptacionTerminoController::class, 'show']);
+    Route::get('/pagos/{id}/comprobante', [
+        PagoController::class, 'descargarComprobante'
+    ])->whereNumber('id');
+
+    // ACEPTACIONES DE TERMINOS
+    Route::get('/aceptaciones-terminos', [
+        AceptacionTerminoController::class, 'index'
+    ]);
+
+    Route::get('/aceptaciones-terminos/{id}', [
+        AceptacionTerminoController::class, 'show'
+    ]);
 
     // PERFIL PERSONAL DEL CLIENTE
     Route::get('/mi-perfil', [
@@ -101,41 +139,35 @@ Route::middleware('auth:sanctum')->group(function () {
         ClienteController::class, 'actualizarMiPerfil'
     ]);
 
- 
-
 });
 
-// RUTAS EXCLUSIVAS PARA ADMINISTRADORES
 
+// RUTAS EXCLUSIVAS PARA ADMINISTRADORES
 
 Route::middleware(['auth:sanctum', 'admin'])->group(function () {
 
     // CATEGORIAS
-
-
     Route::post('/categorias', [CategoriaController::class, 'store']);
     Route::put('/categorias/{id}', [CategoriaController::class, 'update']);
     Route::delete('/categorias/{id}', [CategoriaController::class, 'destroy']);
 
-
     // PRODUCTOS E INVENTARIO
-  
-
     Route::post('/productos', [ProductoController::class, 'store']);
     Route::put('/productos/{id}', [ProductoController::class, 'update']);
     Route::delete('/productos/{id}', [ProductoController::class, 'destroy']);
 
-   
     // IMAGENES DE PRODUCTOS
-  
-    // Route::post('/imagenes', [ProductoImagenController::class, 'store']);
-    // Route::delete('/imagenes/{id}', [ProductoImagenController::class, 'destroy']);
+    Route::post('/imagenes', [
+        ProductoImagenController::class, 'store'
+    ]);
 
-    Route::post('/imagenes', [ProductoImagenController::class, 'store']);
+    Route::put('/imagenes/{id}/principal', [
+        ProductoImagenController::class, 'establecerPrincipal'
+    ]);
 
-    Route::put('/imagenes/{id}/principal', [ProductoImagenController::class, 'establecerPrincipal']);
-
-    Route::delete('/imagenes/{id}', [ProductoImagenController::class, 'destroy']);
+    Route::delete('/imagenes/{id}', [
+        ProductoImagenController::class, 'destroy'
+    ]);
 
     // CLIENTES
     Route::get('/clientes', [ClienteController::class, 'index']);
@@ -143,13 +175,20 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
     Route::put('/clientes/{id}', [ClienteController::class, 'update']);
     Route::delete('/clientes/{id}', [ClienteController::class, 'destroy']);
 
-   // PEDIDOS
-    Route::put('/pedidos/{id}', [PedidoController::class, 'actualizarEstado']);
+    // ACTUALIZAR ESTADO DEL PEDIDO
+    Route::put('/pedidos/{id}', [
+        PedidoController::class, 'actualizarEstado'
+    ]);
 
-    // VISUALIZAR FOTOGRAFÍA DE REFERENCIA
-    Route::get('/pedidos/{pedido_id}/detalles/{detalle_id}/referencia',
-        [PedidoController::class, 'verReferenciaImagen']
-    )->whereNumber('pedido_id')->whereNumber('detalle_id');
+    // REGISTRAR COTIZACION PERSONALIZADA
+    Route::put('/pedidos/{id}/cotizar', [
+        PedidoController::class, 'cotizar'
+    ])->whereNumber('id');
+
+    // VISUALIZAR FOTOGRAFIA DE REFERENCIA
+    Route::get('/pedidos/{pedido_id}/detalles/{detalle_id}/referencia', [
+        PedidoController::class, 'verReferenciaImagen'
+    ])->whereNumber('pedido_id')->whereNumber('detalle_id');
 
     // CUOTAS
     Route::post('/cuotas', [CuotaController::class, 'store']);
@@ -157,26 +196,37 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
     Route::delete('/cuotas/{id}', [CuotaController::class, 'destroy']);
 
     // PAGOS: CONFIRMAR O RECHAZAR
-   Route::put('/pagos/{id}/confirmar', [PagoController::class, 'confirmar']);
-   Route::put('/pagos/{id}/rechazar', [PagoController::class, 'rechazar']);
+    Route::put('/pagos/{id}/confirmar', [
+        PagoController::class, 'confirmar'
+    ]);
 
-   //
-    Route::get('/pedidos/resumen', [PedidoController::class, 'resumenEstados']);
+    Route::put('/pagos/{id}/rechazar', [
+        PagoController::class, 'rechazar'
+    ]);
 
+    // RESUMEN DE PEDIDOS
+    Route::get('/pedidos/resumen', [
+        PedidoController::class, 'resumenEstados'
+    ]);
 
     // FECHAS DE ENTREGA
-    Route::put('/pedidos/{id}/fecha-entrega', [PedidoController::class, 'actualizarFechaEntrega']);
+    Route::put('/pedidos/{id}/fecha-entrega', [
+        PedidoController::class, 'actualizarFechaEntrega'
+    ]);
 
-    Route::get('/pedidos/{id}/fecha-entrega', [PedidoController::class, 'consultarFechaEntrega']);
+    Route::get('/pedidos/{id}/fecha-entrega', [
+        PedidoController::class, 'consultarFechaEntrega'
+    ]);
 
     // AGENDA ADMINISTRATIVA
-    Route::get('/agenda', [PedidoController::class, 'agenda']);
+    Route::get('/agenda', [
+        PedidoController::class, 'agenda'
+    ]);
 
     // CALENDARIO
-    Route::get('/calendario', [PedidoController::class, 'calendario']);
-
-
-
+    Route::get('/calendario', [
+        PedidoController::class, 'calendario'
+    ]);
 
     // ADMINISTRACION DE REDES SOCIALES
     Route::get('/admin/redes-sociales', [
@@ -194,6 +244,5 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
     Route::delete('/admin/redes-sociales/{id}', [
         ConfiguracionTiendaController::class, 'destroy'
     ])->whereNumber('id');
-
 
 });

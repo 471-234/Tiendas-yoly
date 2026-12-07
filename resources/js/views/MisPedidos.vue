@@ -22,7 +22,9 @@ import {
 import {
     listarPedidos,
     obtenerPedido,
-    obtenerFinanzasPedido
+    obtenerFinanzasPedido,
+    aceptarCotizacion,
+    rechazarCotizacion
 } from '../Services/pedidos.js';
 
 // VARIABLES
@@ -43,6 +45,10 @@ let solicitudDetalle = 0;
 
 // ESTADOS DE LOS PEDIDOS
 const estados = {
+    pendiente_cotizacion: 'Pendiente de cotización',
+    cotizacion_enviada: 'Cotización enviada',
+    cotizacion_rechazada: 'Cotización rechazada',
+    pago_completado: 'Pago completado',
     pendiente_pago: 'Pendiente de pago',
     anticipo_recibido: 'Anticipo recibido',
     solicitado_proveedor: 'Solicitado al proveedor',
@@ -60,6 +66,10 @@ function nombreEstado(estado) {
 // COLORES DE LOS ESTADOS
 function claseEstado(estado) {
     const colores = {
+        pendiente_cotizacion: 'bg-yellow-100 text-yellow-700',
+        cotizacion_enviada: 'bg-purple-100 text-purple-700',
+        cotizacion_rechazada: 'bg-red-100 text-red-700',
+        pago_completado: 'bg-green-100 text-green-700',
         pendiente_pago: 'bg-yellow-100 text-yellow-700',
         anticipo_recibido: 'bg-blue-100 text-blue-700',
         solicitado_proveedor: 'bg-purple-100 text-purple-700',
@@ -142,7 +152,7 @@ const totalPedidos = computed(() => pedidos.value.length);
 
 const pedidosActivos = computed(() =>
     pedidos.value.filter(p =>
-        !['entregado', 'cancelado'].includes(p.estado)
+        !['entregado', 'cancelado', 'cotizacion_rechazada'].includes(p.estado)
     ).length
 );
 
@@ -184,7 +194,9 @@ const pagosPedido = computed(() =>
 
 // CONSULTAR DETALLES DE UN PEDIDO
 async function verPedido(pedido) {
+    confirmacion.value = null;
     const solicitud = ++solicitudDetalle;
+    errorCotizacion.value = ''; mensajeCotizacion.value = '';
     errorDescarga.value = '';
     formularioPagoAbierto.value = false; errorPago.value = ''; mensajePago.value = '';
 
@@ -237,7 +249,7 @@ async function verPedido(pedido) {
 
 // CERRAR VENTANA DE DETALLES
 function cerrarModal() {
-    if (procesandoPago.value) return;
+    if (procesandoPago.value || procesandoCotizacion.value || confirmacion.value) return;
     solicitudDetalle++;
 
     modalAbierto.value = false;
@@ -263,7 +275,41 @@ const pagosReservados = computed(() => (finanzas.value?.pagos || []).filter(p =>
 const disponiblePago = computed(() => Math.max(0, centavosPago(finanzas.value?.saldo_pendiente) - pagosReservados.value)/100);
 const cuotasDisponibles = computed(() => (finanzas.value?.cuotas || []).map(c => ({...c, disponible: Math.max(0, centavosPago(c.saldo_pendiente) - (finanzas.value?.pagos || []).filter(p => String(p.cuota_id) === String(c.id) && p.estado === 'pendiente_verificacion').reduce((s,p)=>s+centavosPago(p.monto),0))/100})).filter(c=>c.disponible>0));
 const limitePago = computed(() => formularioPago.value.cuota_id ? Math.min(disponiblePago.value, cuotasDisponibles.value.find(c=>String(c.id)===String(formularioPago.value.cuota_id))?.disponible || 0) : disponiblePago.value);
-const puedeRegistrarPago = computed(() => !!finanzas.value && !!pedidoSeleccionado.value && pedidoSeleccionado.value.estado !== 'cancelado' && disponiblePago.value > 0);
+const cotizacionBloqueada = computed(() => pedidoSeleccionado.value?.tipo_pedido === 'personalizado' && ['pendiente_cotizacion', 'cotizacion_enviada', 'cotizacion_rechazada'].includes(pedidoSeleccionado.value.estado));
+const puedeRegistrarPago = computed(() => !!finanzas.value && !!pedidoSeleccionado.value && pedidoSeleccionado.value.estado !== 'cancelado' && !cotizacionBloqueada.value && !procesandoCotizacion.value && disponiblePago.value > 0);
+const procesandoCotizacion = ref(false);
+const errorCotizacion = ref('');
+const mensajeCotizacion = ref('');
+const confirmacion = ref(null);
+const anticipoFaltante = computed(() => Math.max(0, centavosPago(pedidoSeleccionado.value?.anticipo_requerido) - centavosPago(totalPagado.value)) / 100);
+function solicitarCotizacion(aceptar) {
+    if (procesandoCotizacion.value || procesandoPago.value || confirmacion.value || pedidoSeleccionado.value?.estado !== 'cotizacion_enviada') return;
+    confirmacion.value = { tipo: aceptar ? 'aceptar' : 'rechazar', id: pedidoSeleccionado.value.id, monto: Number(pedidoSeleccionado.value.total) };
+}
+function cancelarConfirmacion() { confirmacion.value = null; }
+async function confirmarAccion() {
+    const accion = confirmacion.value;
+    confirmacion.value = null;
+    if (!accion || accion.id !== pedidoSeleccionado.value?.id) return;
+    if (accion.tipo === 'pago') await guardarPago(true);
+    else await responderCotizacion(accion.tipo === 'aceptar');
+}
+async function responderCotizacion(aceptar) {
+    const pedido = pedidoSeleccionado.value;
+    if (!pedido || pedido.tipo_pedido !== 'personalizado' || pedido.estado !== 'cotizacion_enviada' || procesandoCotizacion.value || procesandoPago.value) return;
+    procesandoCotizacion.value = true;
+    errorCotizacion.value = ''; mensajeCotizacion.value = '';
+    try {
+        const respuesta = await (aceptar ? aceptarCotizacion(pedido.id) : rechazarCotizacion(pedido.id));
+        await verPedido({ id: pedido.id });
+        await cargarPedidos();
+        mensajeCotizacion.value = respuesta.message || (aceptar ? 'Cotización aceptada.' : 'Cotización rechazada.');
+    } catch (e) {
+        errorCotizacion.value = errorOperacionPago(e);
+    } finally {
+        procesandoCotizacion.value = false;
+    }
+}
 function abrirFormularioPago() {
     if (!puedeRegistrarPago.value || procesandoPago.value) return;
     errorPago.value = ''; mensajePago.value = '';
@@ -272,7 +318,7 @@ function abrirFormularioPago() {
 }
 function seleccionarComprobante(e) { formularioPago.value.comprobante_archivo = e.target.files?.[0] || null; }
 function errorOperacionPago(e) { return Object.values(e.response?.data?.errors || {}).flat().join(' ') || e.response?.data?.message || 'No se pudo completar la operación. Actualizá el pedido antes de reintentar.'; }
-async function guardarPago() {
+async function guardarPago(confirmado = false) {
     if (procesandoPago.value || !puedeRegistrarPago.value) return;
     errorPago.value = ''; mensajePago.value = '';
     const f = formularioPago.value;
@@ -281,9 +327,13 @@ async function guardarPago() {
     if (true && !f.comprobante_archivo) { errorPago.value='Adjuntá el comprobante.'; return; }
     if (f.comprobante_archivo && (f.comprobante_archivo.size > 5120*1024 || !/\.(jpe?g|png|pdf)$/i.test(f.comprobante_archivo.name))) { errorPago.value='Seleccioná un JPG, PNG o PDF de hasta 5 MB.'; return; }
     const id = pedidoSeleccionado.value.id;
+    if (confirmado !== true) {
+        confirmacion.value = { tipo: 'pago', id, monto: Number(f.monto) };
+        return;
+    }
     procesandoPago.value = true;
     try {
-        const r = await registrarPago({...f,pedido_id:id});
+        const r = await registrarPago({...f,metodo_pago:'transferencia',pedido_id:id});
         formularioPagoAbierto.value = false;
         await verPedido({id}); await cargarPedidos();
         mensajePago.value = r.message || 'Pago registrado.';
@@ -752,6 +802,27 @@ async function guardarPago() {
 
                             </div>
 
+                            <!-- COTIZACIÓN DEL PEDIDO PERSONALIZADO -->
+                            <section v-if="pedidoSeleccionado.tipo_pedido === 'personalizado'" class="border border-pink-200 bg-pink-50 rounded-xl p-4 mb-6 space-y-3">
+                                <h3 class="font-bold text-pink-800">Cotización del pedido</h3>
+                                <p v-if="mensajeCotizacion" role="status" class="text-green-700 text-sm">{{ mensajeCotizacion }}</p>
+                                <p v-if="errorCotizacion" role="alert" class="text-red-700 text-sm">{{ errorCotizacion }}</p>
+                                <p v-if="pedidoSeleccionado.estado === 'pendiente_cotizacion'" class="text-sm text-gray-700">Estamos preparando tu cotización. Todavía no debés realizar pagos.</p>
+                                <template v-else-if="pedidoSeleccionado.estado === 'cotizacion_enviada'">
+                                    <p class="text-sm text-gray-700">Revisá los precios de los productos antes de responder.</p>
+                                    <p>Total cotizado: <strong>{{ moneda(pedidoSeleccionado.total) }}</strong></p>
+                                    <p>Anticipo estimado (50 %): <strong>{{ moneda(Math.round(Number(pedidoSeleccionado.total || 0) * 100 / 2) / 100) }}</strong></p>
+                                    <p class="text-xs text-gray-600">El anticipo será requerido al aceptar la cotización.</p>
+                                    <div class="flex flex-wrap gap-3">
+                                        <button type="button" @click="solicitarCotizacion(true)" :disabled="procesandoCotizacion" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-xl disabled:opacity-50">Aceptar cotización</button>
+                                        <button type="button" @click="solicitarCotizacion(false)" :disabled="procesandoCotizacion" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-xl disabled:opacity-50">Rechazar cotización</button>
+                                    </div>
+                                    <p v-if="procesandoCotizacion" class="text-sm">Procesando respuesta...</p>
+                                </template>
+                                <p v-else-if="pedidoSeleccionado.estado === 'cotizacion_rechazada'" class="text-red-700 text-sm">Rechazaste esta cotización. No se pueden registrar pagos.</p>
+                                <p v-else-if="Number(pedidoSeleccionado.anticipo_requerido) > 0" class="text-sm text-gray-700">Anticipo requerido (50 %): <strong>{{ moneda(pedidoSeleccionado.anticipo_requerido) }}</strong></p>
+                            </section>
+
                             <!-- RESUMEN FINANCIERO -->
                             <h3 class="font-bold text-gray-800
                                        mb-3 flex items-center gap-2">
@@ -806,7 +877,7 @@ async function guardarPago() {
                                     <p class="text-xs text-pink-600">
                                         {{ pedidoSeleccionado.estado === 'cancelado'
                                             ? 'Diferencia histórica'
-                                            : 'Saldo pendiente' }}
+                                            : cotizacionBloqueada ? 'Monto no exigible' : 'Saldo pendiente' }}
                                     </p>
                                     <p class="font-bold text-pink-700 mt-1">
                                         {{ moneda(saldoPendiente) }}
@@ -878,15 +949,17 @@ async function guardarPago() {
                             </div>
 
                             <section class="border border-pink-100 rounded-xl p-4 space-y-3 mb-5">
-    <p v-if="finanzas && pedidoSeleccionado.estado !== 'cancelado'" class="text-sm">Pendiente de verificar: <strong>{{ moneda(pagosReservados / 100) }}</strong> · Disponible para registrar: <strong class="text-pink-700">{{ moneda(disponiblePago) }}</strong></p>
+    <p v-if="finanzas && !cotizacionBloqueada && pedidoSeleccionado.estado !== 'cancelado'" class="text-sm">Pendiente de verificar: <strong>{{ moneda(pagosReservados / 100) }}</strong> · Disponible para registrar: <strong class="text-pink-700">{{ moneda(disponiblePago) }}</strong></p>
+    <p v-if="cotizacionBloqueada" class="text-sm text-gray-600">Los pagos solo se habilitan cuando la cotización ha sido aceptada.</p>
+    <p v-if="!cotizacionBloqueada && pedidoSeleccionado.tipo_pedido === 'personalizado' && pedidoSeleccionado.estado !== 'cancelado' && Number(pedidoSeleccionado.anticipo_requerido) > 0" class="bg-blue-50 text-blue-800 rounded-lg p-3 text-sm">{{ anticipoFaltante > 0 ? 'Falta confirmar del anticipo: ' + moneda(anticipoFaltante) : 'Anticipo completado' }}</p>
     <p v-if="mensajePago" role="status" class="text-green-700 text-sm">{{ mensajePago }}</p>
     <p v-if="errorPago" role="alert" class="text-red-600 text-sm">{{ errorPago }}</p>
     <button v-if="puedeRegistrarPago && !formularioPagoAbierto" type="button" @click="abrirFormularioPago" :disabled="procesandoPago " class="bg-pink-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">+ Registrar pago</button>
-    <form v-if="formularioPagoAbierto" @submit.prevent="guardarPago" class="space-y-3">
+    <form v-if="formularioPagoAbierto && puedeRegistrarPago" @submit.prevent="guardarPago" class="space-y-3">
         <fieldset :disabled="procesandoPago " class="grid sm:grid-cols-2 gap-3">
             <label class="text-sm">Cuota (opcional)<select v-model="formularioPago.cuota_id" class="block w-full border rounded-lg p-2"><option value="">Pago general del pedido</option><option v-for="c in cuotasDisponibles" :key="c.id" :value="c.id">Cuota {{ c.numero_cuota }} — {{ moneda(c.disponible) }}</option></select></label>
             <label class="text-sm">Monto (L)<input v-model="formularioPago.monto" type="number" min="0.01" :max="limitePago" step="0.01" required class="block w-full border rounded-lg p-2"/><span class="text-xs text-gray-500">Máximo: {{ moneda(limitePago) }}</span></label>
-            <label class="text-sm">Método de pago<select v-model="formularioPago.metodo_pago" class="block w-full border rounded-lg p-2"><option value="transferencia">Transferencia bancaria</option></select></label>
+            <label class="text-sm">Método de pago<input type="text" value="Transferencia bancaria" readonly class="block w-full border rounded-lg p-2 bg-gray-50 text-gray-700"/></label>
             <label class="text-sm">Fecha de pago<input v-model="formularioPago.fecha_pago" type="date" :max="hoyPago()" required class="block w-full border rounded-lg p-2"/></label>
             <label class="text-sm sm:col-span-2">Referencia (opcional)<input v-model="formularioPago.referencia" maxlength="255" class="block w-full border rounded-lg p-2"/></label>
             <label class="text-sm sm:col-span-2">Comprobante (obligatorio)<input type="file" accept=".jpg,.jpeg,.png,.pdf" required @change="seleccionarComprobante" class="block w-full border rounded-lg p-2"/><span class="text-xs text-gray-500">JPG, PNG o PDF · Máximo 5 MB</span></label>
@@ -979,6 +1052,22 @@ async function guardarPago() {
                 </div>
             </div>
 
+            <div v-if="confirmacion" class="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-4" @click.self="cancelarConfirmacion" @keydown.esc.stop="cancelarConfirmacion">
+                <section role="alertdialog" aria-modal="true" aria-labelledby="titulo-confirmacion" class="bg-white rounded-2xl p-6 w-full max-w-sm text-center space-y-4 shadow-xl">
+                    <CreditCard class="mx-auto text-pink-600" :size="40" />
+                    <h2 id="titulo-confirmacion" class="text-xl font-bold text-gray-800">{{ confirmacion.tipo === 'pago' ? '¿Confirmar registro del pago?' : confirmacion.tipo === 'aceptar' ? '¿Aceptar cotización?' : '¿Rechazar cotización?' }}</h2>
+                    <div class="bg-pink-50 rounded-xl p-4">
+                        <p class="text-sm text-gray-600">{{ confirmacion.tipo === 'pago' ? 'Transferencia bancaria' : 'Total cotizado' }}</p>
+                        <p class="text-2xl font-bold text-pink-600">{{ moneda(confirmacion.monto) }}</p>
+                        <p v-if="confirmacion.tipo === 'aceptar'" class="mt-2 text-sm">Anticipo (50 %): <strong>{{ moneda(Math.round(centavosPago(confirmacion.monto) / 2) / 100) }}</strong></p>
+                    </div>
+                    <p class="text-sm text-gray-600">{{ confirmacion.tipo === 'pago' ? 'Tu comprobante será enviado a la administradora para su verificación.' : confirmacion.tipo === 'aceptar' ? 'Al aceptar se habilitarán los pagos de tu pedido.' : 'Al rechazar, no podrás realizar pagos de esta cotización.' }}</p>
+                    <div class="flex gap-3">
+                        <button type="button" @click="cancelarConfirmacion" class="flex-1 border rounded-xl p-3">Cancelar</button>
+                        <button type="button" @click="confirmarAccion" :class="confirmacion.tipo === 'rechazar' ? 'bg-red-600' : confirmacion.tipo === 'aceptar' ? 'bg-green-600' : 'bg-pink-600'" class="flex-1 text-white rounded-xl p-3">{{ confirmacion.tipo === 'pago' ? 'Confirmar pago' : confirmacion.tipo === 'aceptar' ? 'Aceptar' : 'Rechazar' }}</button>
+                    </div>
+                </section>
+            </div>
         </Teleport>
 
     </div>

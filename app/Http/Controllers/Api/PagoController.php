@@ -140,6 +140,20 @@ class PagoController extends Controller
                     ], 422);
                 }
 
+            // IMPEDIR PAGOS DE COTIZACIONES NO ACEPTADAS
+            if (
+                $pedido->tipo_pedido === 'personalizado' &&
+                in_array($pedido->estado, [
+                    'pendiente_cotizacion',
+                    'cotizacion_enviada',
+                    'cotizacion_rechazada'
+                ], true)
+            ) {
+                return response()->json([
+                    'message' => 'No se pueden registrar pagos hasta que el cliente acepte la cotización.'
+                ], 422);
+            }
+
                 // VALIDAR LA CUOTA DEL PEDIDO
                 if (!empty($datos['cuota_id'])) {
 
@@ -220,79 +234,159 @@ class PagoController extends Controller
         }
     }
 
-    // CONFIRMAR PAGO (ADMIN)
-    public function confirmar(Request $request, $id)
-    {
-        if ($request->user()?->role !== 'admin') {
+// CONFIRMAR PAGO (ADMIN)
+public function confirmar(Request $request, $id)
+{
+    if ($request->user()?->role !== 'admin') {
+        return response()->json([
+            'message' => 'No autorizado.'
+        ], 403);
+    }
+
+    $pedidoId = Pago::findOrFail($id)->pedido_id;
+
+    return DB::transaction(function () use ($id, $pedidoId) {
+
+        // BLOQUEAR PEDIDO Y PAGO
+        $pedido = Pedido::whereKey($pedidoId)
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        $pago = Pago::where('pedido_id', $pedidoId)
+            ->lockForUpdate()
+            ->findOrFail($id);
+
+        // VERIFICAR ESTADO DEL PAGO
+        if ($pago->estado !== 'pendiente_verificacion') {
             return response()->json([
-                'message' => 'No autorizado.'
-            ], 403);
+                'message' => 'Este pago ya fue procesado.'
+            ], 422);
         }
 
-        $pedidoId = Pago::findOrFail($id)->pedido_id;
-
-        return DB::transaction(function () use ($id, $pedidoId) {
-            // Mantener el mismo orden de bloqueo: pedido, pago y cuota.
-            $pedido = Pedido::whereKey($pedidoId)->lockForUpdate()->firstOrFail();
-            $pago = Pago::where('pedido_id', $pedidoId)->lockForUpdate()->findOrFail($id);
-
-            if ($pago->estado !== 'pendiente_verificacion') {
-                return response()->json(['message' => 'Este pago ya fue procesado.'], 422);
-            }
-            if ($pedido->estado === 'cancelado') {
-                return response()->json(['message' => 'No se pueden confirmar pagos de un pedido cancelado.'], 422);
-            }
-
-            $total = $pedido->pagos()->where('estado', 'confirmado')->sum('monto');
-            if ($this->centavos($total) + $this->centavos($pago->monto) > $this->centavos($pedido->total)) {
-                return response()->json(['message' => 'El monto supera el saldo del pedido.'], 422);
-            }
-
-            $cuota = null;
-            if ($pago->cuota_id) {
-                $cuota = Cuota::whereKey($pago->cuota_id)->lockForUpdate()->firstOrFail();
-                if ($cuota->pedido_id != $pedido->id) {
-                    return response()->json(['message' => 'La cuota no pertenece a este pedido.'], 422);
-                }
-                $totalCuota = $cuota->pagos()->where('estado', 'confirmado')->sum('monto');
-                if ($this->centavos($totalCuota) + $this->centavos($pago->monto) > $this->centavos($cuota->monto)) {
-                    return response()->json(['message' => 'El monto supera el saldo de la cuota.'], 422);
-                }
-            }
-
-            $pago->estado = 'confirmado';
-            $pago->save();
-
-            if ($cuota) {
-                $totalPagado = $cuota->pagos()->where('estado', 'confirmado')->sum('monto');
-                $cuota->estado = $this->centavos($totalPagado) >= $this->centavos($cuota->monto)
-                    ? 'pagada' : 'parcial';
-                $cuota->save();
-            }
-
-            $totalPagadoPedido = $pedido->pagos()->where('estado', 'confirmado')->sum('monto');
-            if ($pedido->estado === 'pendiente_pago' &&
-                $pedido->tipo_pedido === 'normal' &&
-                $this->centavos($pedido->total) > 0 &&
-                $this->centavos($totalPagadoPedido) >= $this->centavos($pedido->total)) {
-                $pedido->estado = 'pago_completado';
-                $pedido->save();
-            } elseif ($pedido->tipo_pedido === 'personalizado' &&
-                $this->centavos($pedido->anticipo_requerido) > 0 &&
-                $this->centavos($totalPagadoPedido) >= $this->centavos($pedido->anticipo_requerido) &&
-                $pedido->estado === 'pendiente_pago') {
-                $pedido->estado = 'anticipo_recibido';
-                $pedido->save();
-            }
-
+        // IMPEDIR PAGOS DE PEDIDOS CANCELADOS
+        if ($pedido->estado === 'cancelado') {
             return response()->json([
-                'message' => 'Pago confirmado correctamente.',
-                'pago' => $pago->fresh(),
-                'total_pagado_pedido' => $totalPagadoPedido,
-                'pedido' => $pedido->fresh(),
-            ]);
-        });
-    }
+                'message' => 'No se pueden confirmar pagos de un pedido cancelado.'
+            ], 422);
+        }
+
+        // IMPEDIR PAGOS DE COTIZACIONES NO ACEPTADAS
+        if (
+            $pedido->tipo_pedido === 'personalizado' &&
+            in_array($pedido->estado, [
+                'pendiente_cotizacion',
+                'cotizacion_enviada',
+                'cotizacion_rechazada'
+            ], true)
+        ) {
+            return response()->json([
+                'message' => 'No se pueden confirmar pagos de una cotización que no ha sido aceptada.'
+            ], 422);
+        }
+
+        // VALIDAR SALDO DEL PEDIDO
+        $total = $pedido->pagos()
+            ->where('estado', 'confirmado')
+            ->sum('monto');
+
+        if (
+            $this->centavos($total) +
+            $this->centavos($pago->monto) >
+            $this->centavos($pedido->total)
+        ) {
+            return response()->json([
+                'message' => 'El monto supera el saldo del pedido.'
+            ], 422);
+        }
+
+        // VALIDAR CUOTA
+        $cuota = null;
+
+        if ($pago->cuota_id) {
+
+            $cuota = Cuota::whereKey($pago->cuota_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($cuota->pedido_id != $pedido->id) {
+                return response()->json([
+                    'message' => 'La cuota no pertenece a este pedido.'
+                ], 422);
+            }
+
+            $totalCuota = $cuota->pagos()
+                ->where('estado', 'confirmado')
+                ->sum('monto');
+
+            if (
+                $this->centavos($totalCuota) +
+                $this->centavos($pago->monto) >
+                $this->centavos($cuota->monto)
+            ) {
+                return response()->json([
+                    'message' => 'El monto supera el saldo de la cuota.'
+                ], 422);
+            }
+        }
+
+        // CONFIRMAR PAGO
+        $pago->estado = 'confirmado';
+        $pago->save();
+
+        // ACTUALIZAR ESTADO DE LA CUOTA
+        if ($cuota) {
+
+            $totalPagado = $cuota->pagos()
+                ->where('estado', 'confirmado')
+                ->sum('monto');
+
+            $cuota->estado =
+                $this->centavos($totalPagado) >=
+                $this->centavos($cuota->monto)
+                    ? 'pagada'
+                    : 'parcial';
+
+            $cuota->save();
+        }
+
+        // CALCULAR TOTAL PAGADO DEL PEDIDO
+        $totalPagadoPedido = $pedido->pagos()
+            ->where('estado', 'confirmado')
+            ->sum('monto');
+
+        // ACTUALIZAR ESTADO DEL PEDIDO NORMAL
+        if (
+            $pedido->estado === 'pendiente_pago' &&
+            $pedido->tipo_pedido === 'normal' &&
+            $this->centavos($pedido->total) > 0 &&
+            $this->centavos($totalPagadoPedido) >=
+            $this->centavos($pedido->total)
+        ) {
+            $pedido->estado = 'pago_completado';
+            $pedido->save();
+
+        // ACTUALIZAR ANTICIPO DEL PEDIDO PERSONALIZADO
+        } elseif (
+            $pedido->tipo_pedido === 'personalizado' &&
+            $this->centavos($pedido->anticipo_requerido) > 0 &&
+            $this->centavos($totalPagadoPedido) >=
+            $this->centavos($pedido->anticipo_requerido) &&
+            $pedido->estado === 'pendiente_pago'
+        ) {
+            $pedido->estado = 'anticipo_recibido';
+            $pedido->save();
+        }
+
+        return response()->json([
+            'message' => 'Pago confirmado correctamente.',
+            'pago' => $pago->fresh(),
+            'total_pagado_pedido' => $totalPagadoPedido,
+            'pedido' => $pedido->fresh(),
+        ]);
+    });
+}
+
+
 
 
 // RECHAZAR PAGO (ADMIN)

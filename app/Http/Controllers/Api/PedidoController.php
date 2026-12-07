@@ -649,32 +649,121 @@ public function resumenEstados(Request $request)
                     ->where('user_id', $usuario->id)
                     ->exists();
             }
-            // VISUALIZAR FOTOGRAFÍA DE REFERENCIA
-    public function verReferenciaImagen($pedido_id, $detalle_id)
+            
+        // VISUALIZAR FOTOGRAFÍA DE REFERENCIA
+        public function verReferenciaImagen(Request $request, $pedido_id, $detalle_id)
+        {
+            $pedido = Pedido::findOrFail($pedido_id);
+
+            // VERIFICAR PERMISOS
+            if (!$this->puedeVer($request, $pedido)) {
+                return response()->json([
+                    'message' => 'No autorizado.'
+                ], 403);
+            }
+
+            // BUSCAR EL DETALLE DEL PEDIDO
+            $detalle = DetallePedido::where('pedido_id', $pedido_id)
+                ->where('id', $detalle_id)
+                ->firstOrFail();
+
+            $ruta = $detalle->referencia_imagen;
+
+            if (!$ruta || !str_starts_with($ruta, 'referencias-pedidos/')) {
+                return response()->json([
+                    'message' => 'No existe una fotografía de referencia.'
+                ], 404);
+            }
+
+            $disco = Storage::disk('local');
+
+            if (!$disco->exists($ruta)) {
+                return response()->json([
+                    'message' => 'La fotografía no fue encontrada.'
+                ], 404);
+            }
+
+            // OBTENER LA RUTA FÍSICA
+            $rutaCompleta = $disco->path($ruta);
+
+            // VERIFICAR QUE SEA UNA IMAGEN VÁLIDA
+            $informacion = @getimagesize($rutaCompleta);
+
+            if ($informacion === false) {
+                return response()->json([
+                    'message' => 'El archivo almacenado no es una imagen válida.'
+                ], 422);
+            }
+
+            // DEVOLVER DIRECTAMENTE LA IMAGEN
+            return response()->file($rutaCompleta, [
+                'Content-Type' => $informacion['mime'],
+                'Cache-Control' => 'private, no-store',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
+
+    // REGISTRAR COTIZACIÓN (ADMIN)
+    public function cotizar(Request $request, $id)
     {
-        $detalle = DetallePedido::where('pedido_id', $pedido_id)
-            ->where('id', $detalle_id)
-            ->firstOrFail();
-
-        $ruta = $detalle->referencia_imagen;
-
-        if (!$ruta || !str_starts_with($ruta, 'referencias-pedidos/')) {
-            return response()->json([
-                'message' => 'No existe una fotografía de referencia.'
-            ], 404);
-        }
-
-        $disco = Storage::disk('local');
-
-        if (!$disco->exists($ruta)) {
-            return response()->json([
-                'message' => 'La fotografía no fue encontrada.'
-            ], 404);
-        }
-
-        return $disco->response($ruta, null, [
-            'Cache-Control' => 'private, no-store',
-            'X-Content-Type-Options' => 'nosniff'
+        abort_unless($request->user()?->role === 'admin', 403);
+        $datos = $request->validate([
+            'detalles' => 'required|array|min:1',
+            'detalles.*.id' => 'required|integer|distinct',
+            'detalles.*.precio_unitario' => 'required|numeric|decimal:0,2|min:0.01|max:999999.99',
         ]);
+
+        return DB::transaction(function () use ($id, $datos) {
+            $pedido = Pedido::lockForUpdate()->findOrFail($id);
+            abort_unless($pedido->tipo_pedido === 'personalizado' && $pedido->estado === 'pendiente_cotizacion', 422, 'El pedido no está pendiente de cotización.');
+            $detalles = $pedido->detalles()->lockForUpdate()->get()->keyBy('id');
+            if ($detalles->count() !== count($datos['detalles'])) {
+                throw ValidationException::withMessages(['detalles' => 'Debe cotizar todos los detalles del pedido.']);
+            }
+            $total = 0;
+            foreach ($datos['detalles'] as $item) {
+                $detalle = $detalles->get($item['id']);
+                if (!$detalle) {
+                    throw ValidationException::withMessages(['detalles' => 'El detalle no pertenece al pedido.']);
+                }
+                $precio = (int) round($item['precio_unitario'] * 100);
+                $subtotal = $precio * $detalle->cantidad;
+                $detalle->precio_unitario = $precio / 100;
+                $detalle->subtotal = $subtotal / 100;
+                $detalle->save();
+                $total += $subtotal;
+            }
+            $pedido->total = $total / 100;
+            $pedido->anticipo_requerido = 0;
+            $pedido->estado = 'cotizacion_enviada';
+            $pedido->save();
+            return response()->json(['message' => 'Cotización enviada correctamente.', 'pedido' => $pedido->fresh(['detalles'])]);
+        });
     }
+
+    public function aceptarCotizacion(Request $request, $id)
+    {
+        return $this->resolverCotizacion($request, $id, true);
+    }
+
+    public function rechazarCotizacion(Request $request, $id)
+    {
+        return $this->resolverCotizacion($request, $id, false);
+    }
+
+    private function resolverCotizacion(Request $request, $id, bool $aceptar)
+    {
+        $usuario = $request->user();
+        abort_unless($usuario && $usuario->role !== 'admin', 403);
+        return DB::transaction(function () use ($usuario, $id, $aceptar) {
+            $pedido = Pedido::lockForUpdate()->findOrFail($id);
+            abort_unless($pedido->cliente()->where('user_id', $usuario->id)->exists(), 403);
+            abort_unless($pedido->tipo_pedido === 'personalizado' && $pedido->estado === 'cotizacion_enviada' && $pedido->total > 0, 422, 'No hay una cotización disponible para responder.');
+            $pedido->anticipo_requerido = $aceptar ? round($pedido->total * 0.5, 2) : 0;
+            $pedido->estado = $aceptar ? 'pendiente_pago' : 'cotizacion_rechazada';
+            $pedido->save();
+            return response()->json(['message' => $aceptar ? 'Cotización aceptada correctamente.' : 'Cotización rechazada correctamente.', 'pedido' => $pedido->fresh(['detalles'])]);
+        });
+    }
+
 }
