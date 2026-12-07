@@ -1,7 +1,9 @@
-
 <script setup>
 import { ref, computed, onMounted } from 'vue';
+import { registrarPago } from '../Services/pagos.js';
 import { RouterLink } from 'vue-router';
+import { usarDescargaComprobante } from '../Services/comprobantes.js';
+const { descargando, errorDescarga, descargarComprobante } = usarDescargaComprobante();
 
 import {
     ArrowLeft,
@@ -13,7 +15,8 @@ import {
     CalendarDays,
     LoaderCircle,
     RefreshCw,
-    CreditCard
+    CreditCard,
+    Download
 } from 'lucide-vue-next';
 
 import {
@@ -182,6 +185,8 @@ const pagosPedido = computed(() =>
 // CONSULTAR DETALLES DE UN PEDIDO
 async function verPedido(pedido) {
     const solicitud = ++solicitudDetalle;
+    errorDescarga.value = '';
+    formularioPagoAbierto.value = false; errorPago.value = ''; mensajePago.value = '';
 
     modalAbierto.value = true;
     pedidoSeleccionado.value = null;
@@ -232,6 +237,7 @@ async function verPedido(pedido) {
 
 // CERRAR VENTANA DE DETALLES
 function cerrarModal() {
+    if (procesandoPago.value) return;
     solicitudDetalle++;
 
     modalAbierto.value = false;
@@ -244,6 +250,47 @@ function cerrarModal() {
 
 // CARGAR AL INGRESAR A LA PÁGINA
 onMounted(cargarPedidos);
+
+// GESTIÓN DE PAGOS RF45
+const procesandoPago = ref(false);
+const formularioPagoAbierto = ref(false);
+const errorPago = ref('');
+const mensajePago = ref('');
+const formularioPago = ref({});
+const hoyPago = () => new Intl.DateTimeFormat('en-CA', {timeZone:'America/Tegucigalpa',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+const centavosPago = n => Math.round(Number(n || 0) * 100);
+const pagosReservados = computed(() => (finanzas.value?.pagos || []).filter(p => p.estado === 'pendiente_verificacion').reduce((s,p) => s + centavosPago(p.monto),0));
+const disponiblePago = computed(() => Math.max(0, centavosPago(finanzas.value?.saldo_pendiente) - pagosReservados.value)/100);
+const cuotasDisponibles = computed(() => (finanzas.value?.cuotas || []).map(c => ({...c, disponible: Math.max(0, centavosPago(c.saldo_pendiente) - (finanzas.value?.pagos || []).filter(p => String(p.cuota_id) === String(c.id) && p.estado === 'pendiente_verificacion').reduce((s,p)=>s+centavosPago(p.monto),0))/100})).filter(c=>c.disponible>0));
+const limitePago = computed(() => formularioPago.value.cuota_id ? Math.min(disponiblePago.value, cuotasDisponibles.value.find(c=>String(c.id)===String(formularioPago.value.cuota_id))?.disponible || 0) : disponiblePago.value);
+const puedeRegistrarPago = computed(() => !!finanzas.value && !!pedidoSeleccionado.value && pedidoSeleccionado.value.estado !== 'cancelado' && disponiblePago.value > 0);
+function abrirFormularioPago() {
+    if (!puedeRegistrarPago.value || procesandoPago.value) return;
+    errorPago.value = ''; mensajePago.value = '';
+    formularioPago.value = {monto:'', cuota_id:'', metodo_pago:'transferencia', fecha_pago:hoyPago(), referencia:'', comprobante_archivo:null};
+    formularioPagoAbierto.value = true;
+}
+function seleccionarComprobante(e) { formularioPago.value.comprobante_archivo = e.target.files?.[0] || null; }
+function errorOperacionPago(e) { return Object.values(e.response?.data?.errors || {}).flat().join(' ') || e.response?.data?.message || 'No se pudo completar la operación. Actualizá el pedido antes de reintentar.'; }
+async function guardarPago() {
+    if (procesandoPago.value || !puedeRegistrarPago.value) return;
+    errorPago.value = ''; mensajePago.value = '';
+    const f = formularioPago.value;
+    if (!/^\d+(\.\d{1,2})?$/.test(String(f.monto)) || Number(f.monto)<=0 || centavosPago(f.monto)>centavosPago(limitePago.value)) { errorPago.value='Ingresá un monto válido dentro del saldo disponible.'; return; }
+    if (!f.fecha_pago || f.fecha_pago > hoyPago()) { errorPago.value='Seleccioná una fecha válida.'; return; }
+    if (true && !f.comprobante_archivo) { errorPago.value='Adjuntá el comprobante.'; return; }
+    if (f.comprobante_archivo && (f.comprobante_archivo.size > 5120*1024 || !/\.(jpe?g|png|pdf)$/i.test(f.comprobante_archivo.name))) { errorPago.value='Seleccioná un JPG, PNG o PDF de hasta 5 MB.'; return; }
+    const id = pedidoSeleccionado.value.id;
+    procesandoPago.value = true;
+    try {
+        const r = await registrarPago({...f,pedido_id:id});
+        formularioPagoAbierto.value = false;
+        await verPedido({id}); await cargarPedidos();
+        mensajePago.value = r.message || 'Pago registrado.';
+    } catch(e) { errorPago.value = errorOperacionPago(e); }
+    finally { procesandoPago.value = false; }
+}
+
 </script>
 
 <template>
@@ -830,7 +877,25 @@ onMounted(cargarPedidos);
                                 </table>
                             </div>
 
-                            <!-- PAGOS -->
+                            <section class="border border-pink-100 rounded-xl p-4 space-y-3 mb-5">
+    <p v-if="finanzas && pedidoSeleccionado.estado !== 'cancelado'" class="text-sm">Pendiente de verificar: <strong>{{ moneda(pagosReservados / 100) }}</strong> · Disponible para registrar: <strong class="text-pink-700">{{ moneda(disponiblePago) }}</strong></p>
+    <p v-if="mensajePago" role="status" class="text-green-700 text-sm">{{ mensajePago }}</p>
+    <p v-if="errorPago" role="alert" class="text-red-600 text-sm">{{ errorPago }}</p>
+    <button v-if="puedeRegistrarPago && !formularioPagoAbierto" type="button" @click="abrirFormularioPago" :disabled="procesandoPago " class="bg-pink-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">+ Registrar pago</button>
+    <form v-if="formularioPagoAbierto" @submit.prevent="guardarPago" class="space-y-3">
+        <fieldset :disabled="procesandoPago " class="grid sm:grid-cols-2 gap-3">
+            <label class="text-sm">Cuota (opcional)<select v-model="formularioPago.cuota_id" class="block w-full border rounded-lg p-2"><option value="">Pago general del pedido</option><option v-for="c in cuotasDisponibles" :key="c.id" :value="c.id">Cuota {{ c.numero_cuota }} — {{ moneda(c.disponible) }}</option></select></label>
+            <label class="text-sm">Monto (L)<input v-model="formularioPago.monto" type="number" min="0.01" :max="limitePago" step="0.01" required class="block w-full border rounded-lg p-2"/><span class="text-xs text-gray-500">Máximo: {{ moneda(limitePago) }}</span></label>
+            <label class="text-sm">Método de pago<select v-model="formularioPago.metodo_pago" class="block w-full border rounded-lg p-2"><option value="transferencia">Transferencia bancaria</option></select></label>
+            <label class="text-sm">Fecha de pago<input v-model="formularioPago.fecha_pago" type="date" :max="hoyPago()" required class="block w-full border rounded-lg p-2"/></label>
+            <label class="text-sm sm:col-span-2">Referencia (opcional)<input v-model="formularioPago.referencia" maxlength="255" class="block w-full border rounded-lg p-2"/></label>
+            <label class="text-sm sm:col-span-2">Comprobante (obligatorio)<input type="file" accept=".jpg,.jpeg,.png,.pdf" required @change="seleccionarComprobante" class="block w-full border rounded-lg p-2"/><span class="text-xs text-gray-500">JPG, PNG o PDF · Máximo 5 MB</span></label>
+        </fieldset>
+        <p class="text-xs text-gray-500">El pago quedará pendiente de verificación.</p>
+        <div class="flex flex-wrap gap-2"><button type="submit" :disabled="procesandoPago " class="bg-pink-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">{{ procesandoPago ? 'Guardando...' : 'Registrar pago' }}</button><button type="button" :disabled="procesandoPago" @click="formularioPagoAbierto = false" class="border rounded-xl px-4 py-2">Cancelar</button></div>
+    </form>
+</section>
+<!-- PAGOS -->
                             <h3 class="font-bold text-gray-800 mb-3">
                                 Historial de pagos
                             </h3>
@@ -852,6 +917,7 @@ onMounted(cargarPedidos);
                                             <th class="p-3">Monto</th>
                                             <th class="p-3">Método</th>
                                             <th class="p-3">Estado</th>
+                                            <th class="p-3">Comprobante</th>
                                         </tr>
                                     </thead>
 
@@ -886,11 +952,13 @@ onMounted(cargarPedidos);
                                             >
                                                 {{ pago.estado?.replaceAll('_', ' ') }}
                                             </td>
+                                            <td class="p-3"><button v-if="pago.comprobante" type="button" @click="descargarComprobante(pago)" :disabled="descargando !== null" class="inline-flex items-center gap-1 text-pink-600 hover:text-pink-800 disabled:opacity-50 whitespace-nowrap"><LoaderCircle v-if="descargando === pago.id" :size="16" class="animate-spin"/><Download v-else :size="16"/> {{ descargando === pago.id ? 'Descargando...' : 'Descargar' }}</button><span v-else class="text-gray-500 text-xs">Sin comprobante</span></td>
 
                                         </tr>
                                     </tbody>
 
                                 </table>
+                                <p v-if="errorDescarga" role="alert" class="text-sm text-red-600 mt-2">{{ errorDescarga }}</p>
 
                             </div>
 
