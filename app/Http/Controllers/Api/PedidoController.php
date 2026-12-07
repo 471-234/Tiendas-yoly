@@ -10,6 +10,8 @@ use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use App\Models\Producto;
+use Illuminate\Support\Facades\Storage;
+use App\Models\DetallePedido;
 
 class PedidoController extends Controller
 {
@@ -194,88 +196,160 @@ public function store(Request $request)
 
 
     
+
 // ACTUALIZAR ESTADO DEL PEDIDO (ADMIN)
 public function actualizarEstado(Request $request, $id)
 {
+    // VERIFICAR PERMISOS DE ADMINISTRADOR
     if ($request->user()?->role !== 'admin') {
         return response()->json([
             'message' => 'No autorizado.'
         ], 403);
     }
 
+    // VALIDAR EL ESTADO SOLICITADO
     $datos = $request->validate([
-        'estado' => 'required|in:pendiente_pago,anticipo_recibido,solicitado_proveedor,recibido_tienda,listo_entrega,entregado,cancelado',
+        'estado' => 'required|in:pendiente_pago,pago_completado,anticipo_recibido,solicitado_proveedor,recibido_tienda,listo_entrega,entregado,cancelado',
     ]);
 
     $pedido = Pedido::findOrFail($id);
 
-    if ($pedido->estado === 'pendiente_cotizacion') {
-        return response()->json(['message' => 'Primero debe completarse la cotización.'], 422);
+    // IMPEDIR CAMBIOS SI LA COTIZACIÓN NO HA SIDO ACEPTADA
+    if (in_array($pedido->estado, [
+        'pendiente_cotizacion',
+        'cotizacion_enviada',
+        'cotizacion_rechazada'
+    ])) {
+        return response()->json([
+            'message' => 'Primero debe completarse y aceptarse la cotización.'
+        ], 422);
     }
 
-    // No permitir modificar pedidos que ya finalizaron.
+    // NO MODIFICAR PEDIDOS FINALIZADOS
     if (in_array($pedido->estado, ['entregado', 'cancelado'])) {
         return response()->json([
             'message' => 'No se puede modificar el estado de un pedido entregado o cancelado.'
         ], 422);
     }
 
-    // La cancelación debe realizarse mediante el método cancelar,
-    // que solicita el motivo de cancelación.
+    // LA CANCELACIÓN REQUIERE UN MOTIVO
     if ($datos['estado'] === 'cancelado') {
         return response()->json([
             'message' => 'Utilice la opción de cancelar pedido e indique el motivo.'
         ], 422);
     }
 
+    // CONSULTAR LOS PAGOS CONFIRMADOS
+    $totalPagado = $pedido->pagos()
+        ->where('estado', 'confirmado')
+        ->sum('monto');
+
+    $pagadoCentavos = (int) round($totalPagado * 100);
+    $totalCentavos = (int) round($pedido->total * 100);
+    $anticipoCentavos = (int) round($pedido->anticipo_requerido * 100);
+
+    // VALIDAR PAGO COMPLETO DE PEDIDOS NORMALES
+    if ($datos['estado'] === 'pago_completado') {
+
+        if (
+            $pedido->tipo_pedido !== 'normal' ||
+            $totalCentavos <= 0 ||
+            $pagadoCentavos < $totalCentavos
+        ) {
+            return response()->json([
+                'message' => 'El pedido normal debe tener el pago completo confirmado.'
+            ], 422);
+        }
+    }
+
+    // VALIDAR ANTICIPO DE PEDIDOS PERSONALIZADOS
+    if ($datos['estado'] === 'anticipo_recibido') {
+
+        if (
+            $pedido->tipo_pedido !== 'personalizado' ||
+            $anticipoCentavos <= 0 ||
+            $pagadoCentavos < $anticipoCentavos
+        ) {
+            return response()->json([
+                'message' => 'El pedido personalizado debe tener el anticipo requerido confirmado.'
+            ], 422);
+        }
+    }
+
+    // IMPEDIR REGRESAR A PENDIENTE DE PAGO
+    // CUANDO YA SE CUMPLIÓ EL PAGO REQUERIDO
+    if ($datos['estado'] === 'pendiente_pago') {
+
+        $pagoCompleto = $pedido->tipo_pedido === 'normal'
+            && $totalCentavos > 0
+            && $pagadoCentavos >= $totalCentavos;
+
+        $anticipoCompleto = $pedido->tipo_pedido === 'personalizado'
+            && $anticipoCentavos > 0
+            && $pagadoCentavos >= $anticipoCentavos;
+
+        if ($pagoCompleto || $anticipoCompleto) {
+            return response()->json([
+                'message' => 'El pedido ya cuenta con el pago requerido confirmado.'
+            ], 422);
+        }
+    }
+
+    // ACTUALIZAR ESTADO DEL PEDIDO
     $pedido->estado = $datos['estado'];
     $pedido->save();
 
     return response()->json([
         'message' => 'Estado actualizado correctamente.',
-        'pedido' => $pedido
+        'pedido' => $pedido->fresh()
     ], 200);
 }
 
-    // RESUMEN DE PEDIDOS POR ESTADO
-    public function resumenEstados(Request $request)
-    {
-        // Verificar que el usuario sea administrador
-        if ($request->user()?->role !== 'admin') {
-            return response()->json([
-                'message' => 'No autorizado.'
-            ], 403);
-        }
 
-        // Estados disponibles en el sistema
-        $estados = [
-            'pendiente_pago',
-            'anticipo_recibido',
-            'solicitado_proveedor',
-            'recibido_tienda',
-            'listo_entrega',
-            'entregado',
-            'cancelado'
-        ];
 
-        // Consultar la cantidad de pedidos por estado
-        $conteos = Pedido::selectRaw('estado, COUNT(*) as cantidad')
-            ->groupBy('estado')
-            ->pluck('cantidad', 'estado');
-
-        $resumen = [];
-
-        // Mostrar todos los estados, incluso si tienen cero pedidos
-        foreach ($estados as $estado) {
-            $resumen[$estado] = (int) ($conteos[$estado] ?? 0);
-        }
-
+// RESUMEN DE PEDIDOS POR ESTADO
+public function resumenEstados(Request $request)
+{
+    // VERIFICAR PERMISOS DE ADMINISTRADOR
+    if ($request->user()?->role !== 'admin') {
         return response()->json([
-            'message' => 'Resumen de pedidos consultado correctamente.',
-            'total_pedidos' => (int) $conteos->sum(),
-            'resumen' => $resumen
-        ], 200);
+            'message' => 'No autorizado.'
+        ], 403);
     }
+
+    // ESTADOS DISPONIBLES EN EL SISTEMA
+    $estados = [
+        'pendiente_cotizacion',
+        'cotizacion_enviada',
+        'cotizacion_rechazada',
+        'pendiente_pago',
+        'pago_completado',
+        'anticipo_recibido',
+        'solicitado_proveedor',
+        'recibido_tienda',
+        'listo_entrega',
+        'entregado',
+        'cancelado'
+    ];
+
+    // CONSULTAR LA CANTIDAD DE PEDIDOS POR ESTADO
+    $conteos = Pedido::selectRaw('estado, COUNT(*) as cantidad')
+        ->groupBy('estado')
+        ->pluck('cantidad', 'estado');
+
+    $resumen = [];
+
+    // MOSTRAR TODOS LOS ESTADOS, INCLUSO SI TIENEN CERO PEDIDOS
+    foreach ($estados as $estado) {
+        $resumen[$estado] = (int) ($conteos[$estado] ?? 0);
+    }
+
+    return response()->json([
+        'message' => 'Resumen de pedidos consultado correctamente.',
+        'total_pedidos' => (int) $conteos->sum(),
+        'resumen' => $resumen
+    ], 200);
+}
 
  
      
@@ -559,22 +633,48 @@ public function actualizarEstado(Request $request, $id)
             ], 200);
         }
 
-    
+            private function puedeVer(Request $request, Pedido $pedido): bool
+            {
+                $usuario = $request->user();
 
-        private function puedeVer(Request $request, Pedido $pedido): bool
-        {
-            $usuario = $request->user();
+                if (!$usuario) {
+                    return false;
+                }
 
-            if (!$usuario) {
-                return false;
+                if ($usuario->role === 'admin') {
+                    return true;
+                }
+
+                return $pedido->cliente()
+                    ->where('user_id', $usuario->id)
+                    ->exists();
             }
+            // VISUALIZAR FOTOGRAFÍA DE REFERENCIA
+    public function verReferenciaImagen($pedido_id, $detalle_id)
+    {
+        $detalle = DetallePedido::where('pedido_id', $pedido_id)
+            ->where('id', $detalle_id)
+            ->firstOrFail();
 
-            if ($usuario->role === 'admin') {
-                return true;
-            }
+        $ruta = $detalle->referencia_imagen;
 
-            return $pedido->cliente()
-                ->where('user_id', $usuario->id)
-                ->exists();
+        if (!$ruta || !str_starts_with($ruta, 'referencias-pedidos/')) {
+            return response()->json([
+                'message' => 'No existe una fotografía de referencia.'
+            ], 404);
         }
+
+        $disco = Storage::disk('local');
+
+        if (!$disco->exists($ruta)) {
+            return response()->json([
+                'message' => 'La fotografía no fue encontrada.'
+            ], 404);
+        }
+
+        return $disco->response($ruta, null, [
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff'
+        ]);
+    }
 }

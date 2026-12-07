@@ -1,5 +1,6 @@
 <script setup>
 import CarritoCompras from '../components/CarritoCompras.vue';
+import PedidoPersonalizado from '../components/PedidoPersonalizado.vue';
 import { ref, computed, onMounted, nextTick, onBeforeUnmount } from 'vue';
 import axios from 'axios';
 import { obtenerRedesPublicas } from '../Services/redesSociales.js';
@@ -13,6 +14,7 @@ import {
 
 const carrito = ref([]);
 const carritoAbierto = ref(false);
+const personalizadoAbierto = ref(false);
 
 const cantidadCarrito = computed(() =>
     carrito.value.reduce(
@@ -442,6 +444,14 @@ onMounted(() => {
                         Ver catálogo
                         <ChevronRight :size="19" />
                     </a>
+                    <button
+                        v-if="usuario?.role !== 'admin'"
+                        @click="personalizadoAbierto = true"
+                        class="inline-flex items-center justify-center gap-2 mt-3 sm:ml-3 border-2 border-pink-500 text-pink-600 hover:bg-pink-50 px-6 py-3 rounded-xl font-semibold transition"
+        >
+                        <ShoppingBag :size="19" />
+                        Pedido personalizado
+                    </button>
                 </div>
 
 
@@ -728,6 +738,11 @@ onMounted(() => {
             @eliminar="eliminarCarrito"
             @cantidad="cambiarCantidad"
             @completado="completarCompra"
+        />
+        
+        <PedidoPersonalizado
+            v-if="personalizadoAbierto"
+            @cerrar="personalizadoAbierto = false"
         />
     </div>
 </template>

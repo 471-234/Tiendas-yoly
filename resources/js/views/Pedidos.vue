@@ -1,11 +1,11 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { registrarPago, confirmarPago, rechazarPago } from '../Services/pagos.js';
 import { RouterLink } from 'vue-router';
 import { usarDescargaComprobante } from '../Services/comprobantes.js';
 const { descargando, errorDescarga, descargarComprobante } = usarDescargaComprobante();
 import { ArrowLeft, Search, Eye, X, ShoppingBag, Clock, Package, CheckCircle2, LoaderCircle, Wallet, Truck, PackageOpen, PackageCheck, XCircle, RefreshCw, CalendarDays, Save, Download } from 'lucide-vue-next';
-import { listarPedidos, obtenerPedido, obtenerFinanzasPedido, obtenerResumenPedidos, actualizarFechaEntrega } from '../Services/pedidos.js';
+import { listarPedidos, obtenerPedido, obtenerFinanzasPedido, obtenerResumenPedidos, actualizarFechaEntrega, obtenerReferenciaImagen } from '../Services/pedidos.js';
 
 const pedidos = ref([]);
 const datosResumen = ref(null);
@@ -28,7 +28,36 @@ const mensajeFecha = ref('');
 const puedeEditarFecha = computed(() => detalle.value && !['entregado', 'cancelado'].includes(detalle.value.estado));
 const hoy = computed(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Tegucigalpa', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()));
 let solicitud = 0;
+const imagenesReferencia = ref({});
+function limpiarReferencias() {
+    Object.values(imagenesReferencia.value).forEach(r => {
+        if (r.url) URL.revokeObjectURL(r.url);
+    });
+    imagenesReferencia.value = {};
+}
+async function cargarReferencia(pedidoId, detalleId, actual = solicitud) {
+    imagenesReferencia.value[detalleId] = { cargando: true };
+    try {
+        const blob = await obtenerReferenciaImagen(pedidoId, detalleId);
+        if (actual !== solicitud) return;
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(blob.type)) {
+            throw new Error('Formato inesperado');
+        }
+        imagenesReferencia.value[detalleId] = { url: URL.createObjectURL(blob) };
+    } catch (e) {
+        if (actual === solicitud) imagenesReferencia.value[detalleId] = { error: 'No se pudo cargar la fotografía.' };
+    }
+}
+onBeforeUnmount(() => { solicitud++; limpiarReferencias(); });
+const enlaceSeguro = valor => {
+    try { const url = new URL(valor); return ['http:', 'https:'].includes(url.protocol) ? url.href : null; }
+    catch { return null; }
+};
 const estados = {
+    pago_completado: 'Pago completado',
+    pendiente_cotizacion: 'Pendiente de cotización',
+    cotizacion_enviada: 'Cotización enviada',
+    cotizacion_rechazada: 'Cotización rechazada',
     pendiente_pago: 'Pendiente de pago', anticipo_recibido: 'Anticipo recibido',
     solicitado_proveedor: 'Solicitado al proveedor', recibido_tienda: 'Recibido en tienda',
     listo_entrega: 'Listo para entrega', entregado: 'Entregado', cancelado: 'Cancelado'
@@ -63,9 +92,23 @@ const filtrados = computed(() => {
         && (!filtroTipo.value || p.tipo_pedido === filtroTipo.value));
 });
 // Contadores obtenidos directamente de la API.
+function estadoFinanciero(p) {
+    if (['pendiente_cotizacion','cotizacion_enviada','cotizacion_rechazada'].includes(p.estado)) return 'Sin cotización aceptada';
+    if (!Array.isArray(p.pagos)) return 'No disponible';
+    const confirmado = p.pagos.filter(x => x.estado === 'confirmado').reduce((s,x) => s + centavosPago(x.monto), 0);
+    const pendiente = p.pagos.some(x => x.estado === 'pendiente_verificacion');
+    if (centavosPago(p.total) > 0 && confirmado >= centavosPago(p.total)) return 'Pagado';
+    if (confirmado > 0) return 'Pago parcial';
+    if (pendiente) return 'Por verificar';
+    if (p.pagos.some(x => x.estado === 'rechazado')) return 'Pago rechazado';
+    return centavosPago(p.total) > 0 ? 'Sin pagar' : 'Sin monto';
+}
+const nombreEstadoPago = e => ({ pendiente_verificacion: 'Pendiente de verificación', confirmado: 'Confirmado', rechazado: 'Rechazado' }[e] || e);
+const claseEstadoPago = e => e === 'rechazado' ? 'text-red-600 font-semibold' : e === 'confirmado' ? 'text-green-700 font-semibold' : 'text-amber-700';
 const cantidadEstado = estado => datosResumen.value?.resumen?.[estado] ?? 0;
 const resumen = computed(() => [
     { nombre: 'Total de pedidos', cantidad: datosResumen.value?.total_pedidos ?? 0, icono: ShoppingBag },
+    { nombre: 'Pagos completados', cantidad: cantidadEstado('pago_completado'), icono: CheckCircle2 },
     { nombre: 'Pendientes de pago', cantidad: cantidadEstado('pendiente_pago'), icono: Clock },
     { nombre: 'En proceso', cantidad: ['anticipo_recibido', 'solicitado_proveedor', 'recibido_tienda', 'listo_entrega'].reduce((total, estado) => total + Number(cantidadEstado(estado)), 0), icono: Package },
     { nombre: 'Anticipo recibido', cantidad: cantidadEstado('anticipo_recibido'), icono: Wallet },
@@ -77,6 +120,7 @@ const resumen = computed(() => [
 ]);
 async function verPedido(p) {
     const actual = ++solicitud;
+    limpiarReferencias();
     errorDescarga.value = '';
     formularioPagoAbierto.value = false; errorPago.value = ''; mensajePago.value = '';
     fechaEntrega.value = ''; errorFecha.value = ''; mensajeFecha.value = '';
@@ -86,6 +130,9 @@ async function verPedido(p) {
     if (actual !== solicitud) return;
     if (d.status === 'fulfilled') {
         detalle.value = d.value;
+        for (const item of d.value.detalles || []) {
+            if (item.referencia_imagen) cargarReferencia(d.value.id, item.id, actual);
+        }
         fechaEntrega.value = String(d.value.fecha_entrega_prevista || '').slice(0, 10);
     }
     else errorDetalle.value = mensajeError(d.reason, 'No se pudo consultar el pedido.');
@@ -113,7 +160,7 @@ async function guardarFechaEntrega() {
         errorFecha.value = e.response?.data?.errors?.fecha_entrega_prevista?.[0] || mensajeError(e, 'No se pudo guardar la fecha.');
     } finally { guardandoFecha.value = false; }
 }
-function cerrar() { if (guardandoFecha.value || procesandoPago.value) return; solicitud++; modal.value = false; }
+function cerrar() { if (guardandoFecha.value || procesandoPago.value) return; cancelarConfirmacion(); solicitud++; limpiarReferencias(); modal.value = false; }
 onMounted(cargarPedidos);
 
 // GESTIÓN DE PAGOS RF45
@@ -156,15 +203,29 @@ async function guardarPago() {
     finally { procesandoPago.value = false; }
 }
 
+const confirmacionPago = ref(null);
+function cancelarConfirmacion() { confirmacionPago.value = null; }
+function solicitarConfirmacion(pago, confirmar) {
+    if (procesandoPago.value || guardandoFecha.value) return;
+    confirmacionPago.value = { pago, confirmar };
+}
+async function aceptarConfirmacion() {
+    const accion = confirmacionPago.value;
+    confirmacionPago.value = null;
+    if (accion) await procesarPago(accion.pago, accion.confirmar === true);
+}
 async function procesarPago(pago, confirmar) {
     if (procesandoPago.value || guardandoFecha.value || pago.estado !== 'pendiente_verificacion' || (confirmar && detalle.value.estado === 'cancelado')) return;
-    if (!window.confirm(`${confirmar ? 'Confirmar' : 'Rechazar'} el pago #${pago.id}?`)) return;
     const id = detalle.value.id;
     procesandoPago.value = true; errorPago.value = ''; mensajePago.value = '';
     try {
         const r = await (confirmar ? confirmarPago(pago.id) : rechazarPago(pago.id));
-        await verPedido({id}); await cargarPedidos();
-        mensajePago.value = r.message;
+        await verPedido({id});
+        await cargarPedidos();
+        if (errorDetalle.value || errorFinanzas.value) {
+            errorPago.value = 'La operación se realizó, pero no se pudo actualizar toda la información. Volvé a abrir el pedido.';
+        }
+        mensajePago.value = r?.message || (confirmar ? 'Pago confirmado correctamente.' : 'Pago rechazado correctamente.');
     } catch(e) { errorPago.value = errorOperacionPago(e); }
     finally { procesandoPago.value = false; }
 }
@@ -198,8 +259,8 @@ async function procesarPago(pago, confirmar) {
                 <div v-else-if="error" class="text-red-600 p-4" role="alert">{{ error }} <button @click="cargarPedidos" class="underline ml-2">Reintentar</button></div>
                 <div v-else class="overflow-x-auto">
                     <table class="w-full text-sm text-left whitespace-nowrap">
-                        <thead class="bg-pink-50 text-gray-600"><tr><th v-for="h in ['Pedido','Cliente','Tipo','Fecha','Entrega','Total','Estado','Acción']" :key="h" class="p-3">{{ h }}</th></tr></thead>
-                        <tbody><tr v-for="p in filtrados" :key="p.id" class="border-b border-pink-50"><td class="p-3"><p class="font-semibold">#{{ p.id }}</p><p class="text-xs text-gray-500">{{ p.codigo_seguimiento }}</p></td><td class="p-3">{{ nombreCliente(p) }}</td><td class="p-3">{{ tipo(p) }}</td><td class="p-3">{{ fecha(p.fecha_pedido) }}</td><td class="p-3">{{ fecha(p.fecha_entrega_prevista) }}</td><td class="p-3 font-medium">{{ moneda(p.total) }}</td><td class="p-3"><span :class="claseEstado(p.estado)" class="px-2 py-1 rounded-lg text-xs">{{ nombreEstado(p.estado) }}</span></td><td class="p-3"><button @click="verPedido(p)" class="text-pink-600 flex items-center gap-1" :aria-label="`Ver pedido ${p.id}`"><Eye :size="19" /> Ver</button></td></tr></tbody>
+                        <thead class="bg-pink-50 text-gray-600"><tr><th v-for="h in ['Pedido','Cliente','Tipo','Fecha','Entrega','Total','Estado','Estado del pago','Acción']" :key="h" class="p-3">{{ h }}</th></tr></thead>
+                        <tbody><tr v-for="p in filtrados" :key="p.id" class="border-b border-pink-50"><td class="p-3"><p class="font-semibold">#{{ p.id }}</p><p class="text-xs text-gray-500">{{ p.codigo_seguimiento }}</p></td><td class="p-3">{{ nombreCliente(p) }}</td><td class="p-3">{{ tipo(p) }}</td><td class="p-3">{{ fecha(p.fecha_pedido) }}</td><td class="p-3">{{ fecha(p.fecha_entrega_prevista) }}</td><td class="p-3 font-medium">{{ moneda(p.total) }}</td><td class="p-3"><span :class="claseEstado(p.estado)" class="px-2 py-1 rounded-lg text-xs">{{ nombreEstado(p.estado) }}</span></td><td class="p-3"><span class="rounded-lg px-2 py-1 text-xs" :class="estadoFinanciero(p) === 'Pagado' ? 'bg-green-100 text-green-700' : estadoFinanciero(p) === 'Pago rechazado' ? 'bg-red-100 text-red-700' : 'bg-amber-50 text-gray-700'">{{ estadoFinanciero(p) }}</span></td><td class="p-3"><button @click="verPedido(p)" class="text-pink-600 flex items-center gap-1" :aria-label="`Ver pedido ${p.id}`"><Eye :size="19" /> Ver</button></td></tr></tbody>
                     </table>
                     <p v-if="!filtrados.length" class="text-center text-gray-500 py-10">No hay pedidos que coincidan con la búsqueda.</p>
                     <p class="text-xs text-gray-500 mt-4">Mostrando {{ filtrados.length }} de {{ pedidos.length }} pedidos.</p>
@@ -233,7 +294,23 @@ async function procesarPago(pago, confirmar) {
                             <p v-else class="text-sm text-gray-500">No se puede modificar la fecha de un pedido entregado o cancelado.</p>
                         </section>
                         <h3 class="font-bold text-gray-800">Productos solicitados</h3>
-                        <div v-for="d in detalle.detalles || []" :key="d.id" class="flex justify-between gap-3 border-b border-pink-100 pb-3 text-sm"><div><p class="font-medium">{{ d.nombre_producto || 'Producto' }}</p><p class="text-gray-500">{{ d.cantidad }} × {{ moneda(d.precio_unitario) }}</p></div><strong>{{ moneda(d.subtotal) }}</strong></div>
+                        <div v-for="d in detalle.detalles || []" :key="d.id" class="border-b border-pink-100 pb-4 text-sm space-y-3">
+                            <div class="flex justify-between gap-3">
+                                <div><p class="font-medium">{{ d.nombre_producto || 'Producto' }}</p><p class="text-gray-500">{{ d.cantidad }} × {{ moneda(d.precio_unitario) }}</p></div>
+                                <strong>{{ moneda(d.subtotal) }}</strong>
+                            </div>
+                            <template v-if="detalle.tipo_pedido === 'personalizado'">
+                                <p v-if="d.descripcion" class="whitespace-pre-wrap break-words"><strong>Descripción:</strong> {{ d.descripcion }}</p>
+                                <div v-if="d.referencia_imagen" class="bg-pink-50 rounded-xl p-3 space-y-2">
+                                    <p class="font-semibold">Fotografía de referencia</p>
+                                    <p v-if="imagenesReferencia[d.id]?.cargando">Cargando fotografía...</p>
+                                    <img v-else-if="imagenesReferencia[d.id]?.url" :src="imagenesReferencia[d.id].url" alt="Fotografía de referencia del producto" class="w-full max-h-72 object-contain rounded-lg bg-white" />
+                                    <div v-else-if="imagenesReferencia[d.id]?.error" class="text-red-600">{{ imagenesReferencia[d.id].error }} <button type="button" class="underline" @click="cargarReferencia(detalle.id, d.id)">Reintentar</button></div>
+                                </div>
+                                <p v-else class="text-gray-500">Sin fotografía de referencia.</p>
+                                <a v-if="enlaceSeguro(d.enlace_referencia)" :href="enlaceSeguro(d.enlace_referencia)" target="_blank" rel="noopener noreferrer" class="text-pink-600 underline break-all">Abrir enlace de referencia</a>
+                            </template>
+                        </div>
                         <p v-if="!detalle.detalles?.length" class="text-gray-500 text-sm">Sin productos registrados.</p>
                         <h3 class="font-bold text-gray-800">Información financiera</h3>
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm">
@@ -261,10 +338,20 @@ async function procesarPago(pago, confirmar) {
         <div class="flex flex-wrap gap-2"><button type="submit" :disabled="procesandoPago || guardandoFecha" class="bg-pink-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">{{ procesandoPago ? 'Guardando...' : 'Registrar pago' }}</button><button type="button" :disabled="procesandoPago" @click="formularioPagoAbierto = false" class="border rounded-xl px-4 py-2">Cancelar</button></div>
     </form>
 </section>
-<h3 class="font-bold">Pagos registrados</h3><div v-for="p in finanzas.pagos || []" :key="p.id" class="flex justify-between gap-2 border-b border-pink-100 pb-3 text-sm"><div><p>{{ p.metodo_pago || p.metodo || 'Pago' }} · {{ fecha(p.fecha_pago) }}</p><p class="text-gray-500">{{ p.estado }}</p><p v-if="p.referencia" class="text-xs text-gray-500">Referencia: {{ p.referencia }}</p><div v-if="p.estado === 'pendiente_verificacion'" class="flex flex-wrap gap-2 mt-2"><button type="button" @click="procesarPago(p,true)" :disabled="procesandoPago || guardandoFecha || detalle.estado === 'cancelado'" class="bg-green-100 text-green-800 rounded-lg px-3 py-2 disabled:opacity-50">Confirmar</button><button type="button" @click="procesarPago(p,false)" :disabled="procesandoPago || guardandoFecha" class="bg-red-100 text-red-800 rounded-lg px-3 py-2 disabled:opacity-50">Rechazar</button></div></div><div class="text-right space-y-2"><strong>{{ moneda(p.monto) }}</strong><div><button v-if="p.comprobante" type="button" @click="descargarComprobante(p)" :disabled="descargando !== null" class="inline-flex items-center gap-1 text-pink-600 hover:text-pink-800 disabled:opacity-50 whitespace-nowrap"><LoaderCircle v-if="descargando === p.id" :size="16" class="animate-spin"/><Download v-else :size="16"/> {{ descargando === p.id ? 'Descargando...' : 'Descargar' }}</button><span v-else class="text-gray-500 text-xs">Sin comprobante</span></div></div></div><p v-if="errorDescarga" role="alert" class="text-sm text-red-600 mt-2">{{ errorDescarga }}</p><p v-if="!finanzas.pagos?.length" class="text-gray-500 text-sm">Sin pagos registrados.</p>
+<h3 class="font-bold">Pagos registrados</h3><div v-for="p in finanzas.pagos || []" :key="p.id" class="flex justify-between gap-2 border-b border-pink-100 pb-3 text-sm"><div><p>{{ p.metodo_pago || p.metodo || 'Pago' }} · {{ fecha(p.fecha_pago) }}</p><p :class="claseEstadoPago(p.estado)">{{ nombreEstadoPago(p.estado) }}</p><p v-if="p.referencia" class="text-xs text-gray-500">Referencia: {{ p.referencia }}</p><div v-if="p.estado === 'pendiente_verificacion'" class="flex flex-wrap gap-2 mt-2"><button type="button" @click="solicitarConfirmacion(p,true)" :disabled="procesandoPago || guardandoFecha || detalle.estado === 'cancelado'" class="bg-green-100 text-green-800 rounded-lg px-3 py-2 disabled:opacity-50">Confirmar</button><button type="button" @click="solicitarConfirmacion(p,false)" :disabled="procesandoPago || guardandoFecha" class="bg-red-100 text-red-800 rounded-lg px-3 py-2 disabled:opacity-50">Rechazar</button></div></div><div class="text-right space-y-2"><strong>{{ moneda(p.monto) }}</strong><div><button v-if="p.comprobante" type="button" @click="descargarComprobante(p)" :disabled="descargando !== null" class="inline-flex items-center gap-1 text-pink-600 hover:text-pink-800 disabled:opacity-50 whitespace-nowrap"><LoaderCircle v-if="descargando === p.id" :size="16" class="animate-spin"/><Download v-else :size="16"/> {{ descargando === p.id ? 'Descargando...' : 'Descargar' }}</button><span v-else class="text-gray-500 text-xs">Sin comprobante</span></div></div></div><p v-if="errorDescarga" role="alert" class="text-sm text-red-600 mt-2">{{ errorDescarga }}</p><p v-if="!finanzas.pagos?.length" class="text-gray-500 text-sm">Sin pagos registrados.</p>
                         </template>
                     </template>
                     <button @click="cerrar" :disabled="procesandoPago || guardandoFecha" class="w-full bg-pink-500 hover:bg-pink-600 text-white rounded-xl py-3 font-medium">Cerrar</button>
+                </section>
+            </div>
+            <div v-if="confirmacionPago" class="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-4" @click.self="cancelarConfirmacion" @keydown.esc.stop="cancelarConfirmacion">
+                <section role="alertdialog" aria-modal="true" aria-labelledby="titulo-confirmacion" class="bg-white rounded-2xl p-6 w-full max-w-sm text-center space-y-4 shadow-xl">
+                    <Wallet class="mx-auto text-pink-500" :size="40" />
+                    <h2 id="titulo-confirmacion" class="text-xl font-bold">¿{{ confirmacionPago.confirmar ? 'Confirmar' : 'Rechazar' }} pago?</h2>
+                    <p class="text-gray-500">Pago #{{ confirmacionPago.pago.id }}</p>
+                    <p class="bg-pink-50 rounded-xl p-4 text-2xl font-bold text-pink-600">{{ moneda(confirmacionPago.pago.monto) }}</p>
+                    <p class="text-sm text-gray-600">{{ confirmacionPago.confirmar ? 'Se actualizará el saldo del pedido.' : 'El pago no se aplicará al saldo.' }}</p>
+                    <div class="flex gap-3"><button type="button" autofocus @click.stop="cancelarConfirmacion" class="flex-1 border rounded-xl p-3">Cancelar</button><button type="button" @click.stop="aceptarConfirmacion" class="flex-1 bg-pink-600 text-white rounded-xl p-3">{{ confirmacionPago.confirmar ? 'Confirmar' : 'Rechazar' }}</button></div>
                 </section>
             </div>
         </Teleport>

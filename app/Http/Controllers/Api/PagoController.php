@@ -271,7 +271,14 @@ class PagoController extends Controller
             }
 
             $totalPagadoPedido = $pedido->pagos()->where('estado', 'confirmado')->sum('monto');
-            if ($this->centavos($pedido->anticipo_requerido) > 0 &&
+            if ($pedido->estado === 'pendiente_pago' &&
+                $pedido->tipo_pedido === 'normal' &&
+                $this->centavos($pedido->total) > 0 &&
+                $this->centavos($totalPagadoPedido) >= $this->centavos($pedido->total)) {
+                $pedido->estado = 'pago_completado';
+                $pedido->save();
+            } elseif ($pedido->tipo_pedido === 'personalizado' &&
+                $this->centavos($pedido->anticipo_requerido) > 0 &&
                 $this->centavos($totalPagadoPedido) >= $this->centavos($pedido->anticipo_requerido) &&
                 $pedido->estado === 'pendiente_pago') {
                 $pedido->estado = 'anticipo_recibido';
@@ -287,28 +294,77 @@ class PagoController extends Controller
         });
     }
 
-    // RECHAZAR PAGO (ADMIN)
-    public function rechazar(Request $request, $id)
-    {
-        if ($request->user()?->role !== 'admin') {
-            return response()->json(['message' => 'No autorizado.'], 403);
+
+// RECHAZAR PAGO (ADMIN)
+public function rechazar(Request $request, $id)
+{
+    // VERIFICAR PERMISOS
+    if ($request->user()?->role !== 'admin') {
+        return response()->json([
+            'message' => 'No autorizado.'
+        ], 403);
+    }
+
+    $pedidoId = Pago::findOrFail($id)->pedido_id;
+
+    return DB::transaction(function () use ($id, $pedidoId) {
+
+        $pedido = Pedido::whereKey($pedidoId)
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        $pago = Pago::where('pedido_id', $pedidoId)
+            ->lockForUpdate()
+            ->findOrFail($id);
+
+        // VERIFICAR ESTADO DEL PAGO
+        if ($pago->estado !== 'pendiente_verificacion') {
+            return response()->json([
+                'message' => 'Este pago ya fue procesado.'
+            ], 422);
         }
 
-        $pedidoId = Pago::findOrFail($id)->pedido_id;
-        return DB::transaction(function () use ($id, $pedidoId) {
-            Pedido::whereKey($pedidoId)->lockForUpdate()->firstOrFail();
-            $pago = Pago::where('pedido_id', $pedidoId)->lockForUpdate()->findOrFail($id);
-            if ($pago->estado !== 'pendiente_verificacion') {
-                return response()->json(['message' => 'Este pago ya fue procesado.'], 422);
-            }
-            $pago->estado = 'rechazado';
-            $pago->save();
-            return response()->json([
-                'message' => 'Pago rechazado correctamente.',
-                'pago' => $pago,
-            ]);
-        });
-    }
+        // RECHAZAR EL PAGO
+        $pago->estado = 'rechazado';
+        $pago->save();
+
+        // CALCULAR PAGOS CONFIRMADOS
+        $totalPagado = Pago::where('pedido_id', $pedidoId)
+            ->where('estado', 'confirmado')
+            ->sum('monto');
+
+        // CALCULAR PAGOS PENDIENTES
+        $pendienteVerificacion = Pago::where('pedido_id', $pedidoId)
+            ->where('estado', 'pendiente_verificacion')
+            ->sum('monto');
+
+        // CALCULAR SALDO PENDIENTE
+        $saldoPendiente = max(
+            0,
+            round($pedido->total - $totalPagado, 2)
+        );
+
+        // CALCULAR MONTO DISPONIBLE
+        $disponibleRegistrar = max(
+            0,
+            round($saldoPendiente - $pendienteVerificacion, 2)
+        );
+
+        return response()->json([
+            'message' => 'Pago rechazado correctamente.',
+            'pago' => $pago->fresh(),
+            'pedido' => $pedido->fresh(),
+            'finanzas' => [
+                'total' => (float) $pedido->total,
+                'total_pagado' => (float) $totalPagado,
+                'saldo_pendiente' => $saldoPendiente,
+                'pendiente_verificacion' => (float) $pendienteVerificacion,
+                'disponible_para_registrar' => $disponibleRegistrar,
+            ]
+        ], 200);
+    });
+}
+
 
     // Comparar montos en centavos para evitar diferencias de redondeo.
     private function centavos($monto): int

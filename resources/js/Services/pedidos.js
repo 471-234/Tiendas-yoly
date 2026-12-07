@@ -1,3 +1,4 @@
+
 import api from './auth.js';
 
 // CONSULTAR PEDIDO POR CÓDIGO
@@ -37,7 +38,6 @@ export const obtenerFinanzasPedido = async (id) => {
     return respuesta.data;
 };
 
-
 // ASIGNAR O ACTUALIZAR FECHA DE ENTREGA
 export const actualizarFechaEntrega = async (id, fecha) => {
     const respuesta = await api.put(
@@ -59,7 +59,6 @@ export const consultarFechaEntrega = async (id) => {
     return respuesta.data;
 };
 
-
 // CONSULTAR AGENDA ADMINISTRATIVA
 export const obtenerAgenda = async () => {
     const respuesta = await api.get('/agenda');
@@ -79,9 +78,32 @@ export const obtenerCalendario = async (desde, hasta) => {
     return respuesta.data;
 };
 
-// REGISTRAR NUEVO PEDIDO
+// REGISTRAR NUEVO PEDIDO NORMAL O PERSONALIZADO
 export const crearPedido = async (datos) => {
-    const respuesta = await api.post('/pedidos', datos);
+
+    const esFormulario = datos instanceof FormData;
+
+    const respuesta = await api.post('/pedidos', datos, {
+        headers: {
+            Accept: 'application/json',
+            'Content-Type': esFormulario
+                ? 'multipart/form-data'
+                : 'application/json'
+        }
+    });
+
+    return respuesta.data;
+};
+
+// OBTENER FOTOGRAFÍA DE REFERENCIA
+export const obtenerReferenciaImagen = async (pedidoId, detalleId) => {
+
+    const respuesta = await api.get(
+        `/pedidos/${pedidoId}/detalles/${detalleId}/referencia`,
+        {
+            responseType: 'blob'
+        }
+    );
 
     return respuesta.data;
 };

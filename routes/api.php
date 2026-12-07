@@ -146,6 +146,11 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
    // PEDIDOS
     Route::put('/pedidos/{id}', [PedidoController::class, 'actualizarEstado']);
 
+    // VISUALIZAR FOTOGRAFÍA DE REFERENCIA
+    Route::get('/pedidos/{pedido_id}/detalles/{detalle_id}/referencia',
+        [PedidoController::class, 'verReferenciaImagen']
+    )->whereNumber('pedido_id')->whereNumber('detalle_id');
+
     // CUOTAS
     Route::post('/cuotas', [CuotaController::class, 'store']);
     Route::put('/cuotas/{id}', [CuotaController::class, 'update']);
