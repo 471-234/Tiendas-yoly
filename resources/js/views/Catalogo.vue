@@ -7,7 +7,7 @@ import {
     Store, Search, ShoppingBag, Menu, X,
     UserRound, ChevronRight, LogIn, LogOut,
     UserRoundPlus, LayoutDashboard, PackageSearch,
-    Instagram, Facebook, MessageCircle, Link2, Heart, Music2, Send, Pin
+    Instagram, Facebook, MessageCircle, Link2, Heart, Music2, Send, Pin, Truck
 } from 'lucide-vue-next';
 
 const cuentaAbierta = ref(false);
@@ -350,6 +350,14 @@ onMounted(() => {
             </div>
         </header>
 
+        <!-- Aviso de cobertura de entregas -->
+        <div class="bg-pink-100 border-b border-pink-200 px-4 py-3 text-pink-800">
+            <div class="max-w-7xl mx-auto flex items-center justify-center gap-2 text-sm font-medium">
+                <Truck :size="20" class="shrink-0" aria-hidden="true" />
+                <p>Realizamos entregas únicamente en La Ceiba, Atlántida.</p>
+            </div>
+        </div>
+
         <section class="px-4 py-12 sm:py-16 bg-gradient-to-r from-pink-100 to-purple-100">
             <div class="max-w-7xl mx-auto">
                 <div class="max-w-2xl">
@@ -620,6 +628,10 @@ onMounted(() => {
                                         {{ productoSeleccionado.estado === 'disponible' && Number(productoSeleccionado.cantidad) > 0 ? 'Disponible' : 'No disponible' }}
                                     </span>
                                 </div>
+                            </div>
+                            <div class="mt-6 flex items-start gap-2 rounded-xl border border-pink-100 bg-pink-50 p-3 text-sm text-pink-800">
+                                <Truck :size="20" class="shrink-0" aria-hidden="true" />
+                                <p>Realizamos entregas únicamente en La Ceiba, Atlántida.</p>
                             </div>
                             <button @click="cerrarModal" class="w-full mt-6 bg-pink-500 hover:bg-pink-600 text-white py-3 rounded-xl font-semibold transition">
                                 Continuar explorando
