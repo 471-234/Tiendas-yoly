@@ -3,6 +3,7 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+
 //
 
 
@@ -20,5 +21,13 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        
+    //Devolver errores de la API en formato JSON
+         $exceptions->shouldRenderJsonWhen(
+            function (\Illuminate\Http\Request $request, \Throwable $e): bool {
+                return $request->is('api/*')
+                    || $request->expectsJson();
+            }
+        );
+
     })->create();

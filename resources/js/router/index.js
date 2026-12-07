@@ -13,6 +13,8 @@ import Pedidos from '../views/Pedidos.vue';
 import Agenda from '../views/Agenda.vue';
 import Calendario from '../views/Calendario.vue';
 import Perfil from '../views/Perfil.vue';
+import MisPedidos from '../views/MisPedidos.vue';
+import RedesSociales from '../views/RedesSociales.vue';
 
 
 
@@ -38,6 +40,8 @@ const routes = [
         name: 'registro',
         component: Registro,
     },
+    
+
     {
         path: '/inicio',
         name: 'dashboard',
@@ -125,7 +129,28 @@ const routes = [
         name: 'perfil',
         component: Perfil,
         meta: {
-            requiereAuth: true
+            requiereAuth: true,
+            requiereCliente: true,
+        },
+    },
+
+    {  
+        path: '/mis-pedidos',
+        name: 'mis-pedidos',
+        component: MisPedidos,
+        meta: {
+            requiereAuth: true,
+            requiereCliente: true,
+        },
+    },
+
+    {
+        path: '/redes-sociales',
+        name: 'redes-sociales',
+        component: RedesSociales,
+        meta: {
+            requiereAuth: true,
+            requiereAdmin: true
         }
     },
 
@@ -158,6 +183,10 @@ router.beforeEach(async (to) => {
 
         if (to.meta.requiereAdmin && !esAdministrador()) {
             return { name: 'tienda' };
+        }
+
+           if (to.meta.requiereCliente && esAdministrador()) {
+            return { name: 'dashboard' };
         }
     }
 

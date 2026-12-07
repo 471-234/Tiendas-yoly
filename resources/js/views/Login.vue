@@ -1,3 +1,4 @@
+
 <script setup>
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -12,7 +13,7 @@ import {
     ArrowLeft,
 } from 'lucide-vue-next';
 
-import { iniciarSesion } from '../Services/auth';
+import { iniciarSesion } from '../Services/auth.js';
 
 const router = useRouter();
 
@@ -22,16 +23,20 @@ const mostrarPassword = ref(false);
 const cargando = ref(false);
 const error = ref('');
 
+// Iniciar sesión
 const login = async () => {
+    if (cargando.value) return;
+
     error.value = '';
     cargando.value = true;
 
     try {
         const respuesta = await iniciarSesion({
-            email: email.value,
+            email: email.value.trim(),
             password: password.value,
         });
 
+        // Redirigir según el rol del usuario
         if (respuesta.usuario.role === 'admin') {
             router.push('/inicio');
         } else {
@@ -43,6 +48,7 @@ const login = async () => {
             e.response?.data?.mensaje ||
             e.response?.data?.message ||
             'No se pudo iniciar sesión. Intenta nuevamente.';
+
     } finally {
         cargando.value = false;
     }
@@ -56,6 +62,7 @@ const login = async () => {
         <section class="w-full max-w-md bg-white
                         rounded-3xl shadow-xl p-8">
 
+            <!-- VOLVER A LA TIENDA -->
             <RouterLink
                 to="/tienda"
                 class="flex items-center gap-2 text-sm
@@ -65,6 +72,7 @@ const login = async () => {
                 Volver a la tienda
             </RouterLink>
 
+            <!-- LOGO -->
             <div class="flex justify-center mb-5">
                 <div class="bg-pink-100 p-4 rounded-2xl">
                     <Store :size="38" class="text-pink-600" />
@@ -79,19 +87,26 @@ const login = async () => {
                 ¡Bienvenido! Inicia sesión en tu cuenta
             </p>
 
+            <!-- MENSAJE DE ERROR -->
             <div
                 v-if="error"
+                role="alert"
                 class="bg-red-50 border border-red-200
                        text-red-600 text-sm p-3 rounded-xl mb-5"
             >
                 {{ error }}
             </div>
 
+            <!-- FORMULARIO DE INICIO DE SESION -->
             <form class="space-y-5" @submit.prevent="login">
 
+                <!-- CORREO ELECTRONICO -->
                 <div>
-                    <label class="block text-sm font-medium
-                                  text-gray-700 mb-2">
+                    <label
+                        for="email"
+                        class="block text-sm font-medium
+                               text-gray-700 mb-2"
+                    >
                         Correo electrónico
                     </label>
 
@@ -101,19 +116,26 @@ const login = async () => {
                         <Mail :size="19" class="text-pink-400" />
 
                         <input
+                            id="email"
                             v-model="email"
                             type="email"
                             placeholder="correo@ejemplo.com"
                             autocomplete="email"
+                            :disabled="cargando"
                             required
                             class="w-full p-3 outline-none bg-transparent"
                         />
+
                     </div>
                 </div>
 
+                <!-- CONTRASEÑA -->
                 <div>
-                    <label class="block text-sm font-medium
-                                  text-gray-700 mb-2">
+                    <label
+                        for="password"
+                        class="block text-sm font-medium
+                               text-gray-700 mb-2"
+                    >
                         Contraseña
                     </label>
 
@@ -126,10 +148,12 @@ const login = async () => {
                         />
 
                         <input
+                            id="password"
                             v-model="password"
                             :type="mostrarPassword ? 'text' : 'password'"
                             placeholder="Ingresa tu contraseña"
                             autocomplete="current-password"
+                            :disabled="cargando"
                             required
                             class="w-full p-3 outline-none bg-transparent"
                         />
@@ -147,6 +171,7 @@ const login = async () => {
                     </div>
                 </div>
 
+                <!-- BOTON INICIAR SESION -->
                 <button
                     type="submit"
                     :disabled="cargando"
@@ -166,6 +191,7 @@ const login = async () => {
 
             </form>
 
+            <!-- REGISTRAR CUENTA -->
             <p class="text-sm text-center text-gray-500 mt-6">
                 ¿No tienes una cuenta?
 
@@ -177,6 +203,7 @@ const login = async () => {
                 </RouterLink>
             </p>
 
+            <!-- CONTINUAR COMO INVITADO -->
             <div class="border-t border-gray-100 mt-6 pt-5">
 
                 <RouterLink
