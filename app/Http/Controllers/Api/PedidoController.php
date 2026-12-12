@@ -131,17 +131,21 @@ public function store(Request $request)
         // REGISTRAR PRODUCTOS DEL CATÁLOGO
         if ($datos['tipo_pedido'] === 'normal') {
 
+            // Bloquear en el mismo orden aunque los carritos tengan distinto orden.
+            $ids = array_column($datos['detalles'], 'producto_id');
+            $productos = Producto::whereIn('id', $ids)->orderBy('id')
+                ->lockForUpdate()->get()->keyBy('id');
+
             foreach ($datos['detalles'] as $item) {
 
-                $producto = Producto::lockForUpdate()
-                    ->findOrFail($item['producto_id']);
+                $producto = $productos->get((int) $item['producto_id']);
 
                 if (
-                    $producto->estado !== 'disponible' ||
+                    !$producto || $producto->estado !== 'disponible' ||
                     $producto->cantidad < $item['cantidad']
                 ) {
                     throw ValidationException::withMessages([
-                        'detalles' => "No hay suficientes existencias de {$producto->nombre}."
+                        'detalles' => $producto ? "No hay suficientes existencias de {$producto->nombre}." : 'El producto ya no existe.'
                     ]);
                 }
 
@@ -158,12 +162,17 @@ public function store(Request $request)
                     'subtotal' => $subtotal,
                 ]);
 
+                $producto->cantidad -= (int) $item['cantidad'];
+                if ($producto->cantidad === 0) {
+                    $producto->estado = 'agotado';
+                }
+                $producto->saveOrFail();
                 $total += $subtotal;
             }
 
-            $pedido->update([
-                'total' => round($total, 2),
-            ]);
+            $pedido->total = round($total, 2);
+            $pedido->inventario_descontado = true;
+            $pedido->saveOrFail();
         }
 
         if ($datos['tipo_pedido'] === 'personalizado') {
@@ -198,114 +207,60 @@ public function store(Request $request)
     
 
 // ACTUALIZAR ESTADO DEL PEDIDO (ADMIN)
-public function actualizarEstado(Request $request, $id)
-{
-    // VERIFICAR PERMISOS DE ADMINISTRADOR
-    if ($request->user()?->role !== 'admin') {
-        return response()->json([
-            'message' => 'No autorizado.'
-        ], 403);
-    }
+    public function actualizarEstado(Request $request, $id)
+    {
+        abort_unless($request->user()?->role === 'admin', 403);
+        $datos = $request->validate([
+            'estado' => 'required|string|in:solicitado_proveedor,recibido_tienda,listo_entrega,entregado',
+        ]);
 
-    // VALIDAR EL ESTADO SOLICITADO
-    $datos = $request->validate([
-        'estado' => 'required|in:pendiente_pago,pago_completado,anticipo_recibido,solicitado_proveedor,recibido_tienda,listo_entrega,entregado,cancelado',
-    ]);
+        return DB::transaction(function () use ($datos, $id) {
+            $pedido = Pedido::lockForUpdate()->findOrFail($id);
+            $destino = $datos['estado'];
+            $flujo = $pedido->tipo_pedido === 'normal' ? [
+                'pendiente_pago' => 'listo_entrega',
+                'pago_completado' => 'listo_entrega',
+                'listo_entrega' => 'entregado',
+            ] : [
+                'anticipo_recibido' => 'solicitado_proveedor',
+                'solicitado_proveedor' => 'recibido_tienda',
+                'recibido_tienda' => 'listo_entrega',
+                'listo_entrega' => 'entregado',
+            ];
 
-    $pedido = Pedido::findOrFail($id);
+            if (($flujo[$pedido->estado] ?? null) !== $destino) {
+                return response()->json([
+                    'message' => 'Ese cambio no corresponde al estado actual. Revisá el pedido actualizado.',
+                ], 422);
+            }
 
-    // IMPEDIR CAMBIOS SI LA COTIZACIÓN NO HA SIDO ACEPTADA
-    if (in_array($pedido->estado, [
-        'pendiente_cotizacion',
-        'cotizacion_enviada',
-        'cotizacion_rechazada'
-    ])) {
-        return response()->json([
-            'message' => 'Primero debe completarse y aceptarse la cotización.'
-        ], 422);
-    }
+            $total = (int) round((float) $pedido->total * 100);
+            $anticipo = (int) round((float) $pedido->anticipo_requerido * 100);
+            $pagado = (int) round((float) $pedido->pagos()
+                ->where('estado', 'confirmado')->sum('monto') * 100);
+            $normal = $pedido->tipo_pedido === 'normal';
+            $exigirTotal = $destino === 'entregado';
+            $requerido = $normal ? 0 : ($exigirTotal ? $total : max($anticipo, intdiv($total + 1, 2)));
+            if ($total <= 0 || (!$normal && $requerido <= 0)) {
+                return response()->json(['message' => 'Revisá el total y el anticipo del pedido.'], 422);
+            }
+            if ($pagado < $requerido) {
+                $faltante = number_format(($requerido - $pagado) / 100, 2, '.', ',');
+                $concepto = $exigirTotal ? 'pago completo' : 'anticipo';
+                return response()->json([
+                    'message' => "Faltan L {$faltante} para confirmar el {$concepto}.",
+                    'saldo_pendiente' => max(0, $total - $pagado) / 100,
+                ], 422);
+            }
 
-    // NO MODIFICAR PEDIDOS FINALIZADOS
-    if (in_array($pedido->estado, ['entregado', 'cancelado'])) {
-        return response()->json([
-            'message' => 'No se puede modificar el estado de un pedido entregado o cancelado.'
-        ], 422);
-    }
-
-    // LA CANCELACIÓN REQUIERE UN MOTIVO
-    if ($datos['estado'] === 'cancelado') {
-        return response()->json([
-            'message' => 'Utilice la opción de cancelar pedido e indique el motivo.'
-        ], 422);
-    }
-
-    // CONSULTAR LOS PAGOS CONFIRMADOS
-    $totalPagado = $pedido->pagos()
-        ->where('estado', 'confirmado')
-        ->sum('monto');
-
-    $pagadoCentavos = (int) round($totalPagado * 100);
-    $totalCentavos = (int) round($pedido->total * 100);
-    $anticipoCentavos = (int) round($pedido->anticipo_requerido * 100);
-
-    // VALIDAR PAGO COMPLETO DE PEDIDOS NORMALES
-    if ($datos['estado'] === 'pago_completado') {
-
-        if (
-            $pedido->tipo_pedido !== 'normal' ||
-            $totalCentavos <= 0 ||
-            $pagadoCentavos < $totalCentavos
-        ) {
+            $pedido->estado = $destino;
+            $pedido->saveOrFail();
             return response()->json([
-                'message' => 'El pedido normal debe tener el pago completo confirmado.'
-            ], 422);
-        }
+                'message' => 'Estado actualizado correctamente.',
+                'pedido' => $pedido->fresh(),
+            ]);
+        });
     }
-
-    // VALIDAR ANTICIPO DE PEDIDOS PERSONALIZADOS
-    if ($datos['estado'] === 'anticipo_recibido') {
-
-        if (
-            $pedido->tipo_pedido !== 'personalizado' ||
-            $anticipoCentavos <= 0 ||
-            $pagadoCentavos < $anticipoCentavos
-        ) {
-            return response()->json([
-                'message' => 'El pedido personalizado debe tener el anticipo requerido confirmado.'
-            ], 422);
-        }
-    }
-
-    // IMPEDIR REGRESAR A PENDIENTE DE PAGO
-    // CUANDO YA SE CUMPLIÓ EL PAGO REQUERIDO
-    if ($datos['estado'] === 'pendiente_pago') {
-
-        $pagoCompleto = $pedido->tipo_pedido === 'normal'
-            && $totalCentavos > 0
-            && $pagadoCentavos >= $totalCentavos;
-
-        $anticipoCompleto = $pedido->tipo_pedido === 'personalizado'
-            && $anticipoCentavos > 0
-            && $pagadoCentavos >= $anticipoCentavos;
-
-        if ($pagoCompleto || $anticipoCompleto) {
-            return response()->json([
-                'message' => 'El pedido ya cuenta con el pago requerido confirmado.'
-            ], 422);
-        }
-    }
-
-    // ACTUALIZAR ESTADO DEL PEDIDO
-    $pedido->estado = $datos['estado'];
-    $pedido->save();
-
-    return response()->json([
-        'message' => 'Estado actualizado correctamente.',
-        'pedido' => $pedido->fresh()
-    ], 200);
-}
-
-
 
 // RESUMEN DE PEDIDOS POR ESTADO
 public function resumenEstados(Request $request)
@@ -521,12 +476,19 @@ public function resumenEstados(Request $request)
         );
 
         // Calcular los pagos confirmados de cada cuota
-        $cuotas = $pedido->cuotas->map(function ($cuota) {
+        $ordenadas = $pedido->cuotas->sortBy('numero_cuota')->values();
+        $resto = max(0, $ordenadas->sum(fn ($c) => (int) round($c->monto * 100)) - (int) round($saldoPendiente * 100));
+        $cuotas = $ordenadas->map(function ($cuota) use ($pedido, &$resto) {
 
             $pagado = $cuota->pagos
                 ->where('estado', 'confirmado')
                 ->sum('monto');
 
+            if ($pedido->plan_cliente) {
+                $aplicado = min($resto, (int) round($cuota->monto * 100));
+                $resto -= $aplicado;
+                $pagado = $aplicado / 100;
+            }
             return [
                 'id' => $cuota->id,
                 'numero_cuota' => $cuota->numero_cuota,
@@ -551,6 +513,8 @@ public function resumenEstados(Request $request)
                 'anticipo_requerido' => $pedido->anticipo_requerido,
                 'total_pagado' => $totalPagado,
                 'saldo_pendiente' => $saldoPendiente,
+                'plan_cliente' => (bool) $pedido->plan_cliente,
+                'recordatorio_pago' => $pedido->recordatorio_pago,
                 'cuotas' => $cuotas,
                 'pagos' => $pedido->pagos
             ]
@@ -572,6 +536,12 @@ public function resumenEstados(Request $request)
             if (!$this->puedeVer($request, $pedido)) {
                 return response()->json([
                     'message' => 'No autorizado.'
+                ], 403);
+            }
+
+            if ($pedido->tipo_pedido === 'normal' && $request->user()->role !== 'admin') {
+                return response()->json([
+                    'message' => 'Solo la administradora puede cancelar un pedido normal.'
                 ], 403);
             }
 
@@ -639,6 +609,24 @@ public function resumenEstados(Request $request)
                 return response()->json([
                     'message' => 'No se puede cancelar un pedido que ya se encuentra en proceso.'
                 ], 422);
+            }
+
+            // El pedido está bloqueado y ya pasó todas las reglas de cancelación.
+            if ($pedido->tipo_pedido === 'normal' && $pedido->inventario_descontado) {
+                foreach ($pedido->detalles()->orderBy('producto_id')->get() as $detalle) {
+                    $producto = Producto::lockForUpdate()->find($detalle->producto_id);
+                    if (!$producto) {
+                        throw ValidationException::withMessages([
+                            'inventario' => 'Falta un producto. Revisá el inventario antes de cancelar.'
+                        ]);
+                    }
+                    $producto->cantidad += $detalle->cantidad;
+                    if ($producto->estado === 'agotado') {
+                        $producto->estado = 'disponible';
+                    }
+                    $producto->saveOrFail();
+                }
+                $pedido->inventario_descontado = false;
             }
 
             // GUARDAR CANCELACION

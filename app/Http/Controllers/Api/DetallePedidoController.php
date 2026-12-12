@@ -61,6 +61,12 @@ class DetallePedidoController extends Controller
         }
 
         return DB::transaction(function () use ($datos, $pedido) {
+            $pedido = Pedido::lockForUpdate()->findOrFail($pedido->id);
+            if ($pedido->inventario_descontado || in_array($pedido->estado, ['cancelado', 'entregado'], true)) {
+                return response()->json([
+                    'message' => 'No se pueden cambiar los detalles de un pedido con inventario descontado o finalizado.'
+                ], 422);
+            }
             $datos['subtotal'] = $datos['cantidad'] * $datos['precio_unitario'];
 
             $detalle = DetallePedido::create($datos);
@@ -102,6 +108,12 @@ class DetallePedidoController extends Controller
         ]);
 
         return DB::transaction(function () use ($datos, $detalle, $pedido) {
+            $pedido = Pedido::lockForUpdate()->findOrFail($pedido->id);
+            if ($pedido->inventario_descontado || in_array($pedido->estado, ['cancelado', 'entregado'], true)) {
+                return response()->json([
+                    'message' => 'No se pueden cambiar los detalles de un pedido con inventario descontado o finalizado.'
+                ], 422);
+            }
             $cantidad = $datos['cantidad'] ?? $detalle->cantidad;
             $precio = $datos['precio_unitario'] ?? $detalle->precio_unitario;
 
@@ -136,6 +148,12 @@ class DetallePedidoController extends Controller
         }
 
         return DB::transaction(function () use ($detalle, $pedido) {
+            $pedido = Pedido::lockForUpdate()->findOrFail($pedido->id);
+            if ($pedido->inventario_descontado || in_array($pedido->estado, ['cancelado', 'entregado'], true)) {
+                return response()->json([
+                    'message' => 'No se pueden cambiar los detalles de un pedido con inventario descontado o finalizado.'
+                ], 422);
+            }
             $detalle->delete();
 
             $this->actualizarTotal($pedido);

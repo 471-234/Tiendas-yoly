@@ -1,12 +1,20 @@
 <script setup>
+import {ref as refNegocio,onMounted as montarNegocio} from 'vue'
+import apiNegocio from '../Services/auth.js'
+const negocio=refNegocio({nombre:'Tienda Yoly',eslogan:'Moda y mucho más',logo:'/imagenes/logo-yoly.png'})
+montarNegocio(async()=>{
+ try{negocio.value=(await apiNegocio.get('/negocio')).data}catch{ /* Conservar identidad original si no hay conexión */ }
+})
+
+import AvisosYoly from './AvisosYoly.vue'
 import CarritoCompras from '../components/CarritoCompras.vue';
 import PedidoPersonalizado from '../components/PedidoPersonalizado.vue';
-import { ref, computed, onMounted, nextTick, onBeforeUnmount } from 'vue';
+import { watch, ref, computed, onMounted, nextTick, onBeforeUnmount } from 'vue';
 import axios from 'axios';
 import { obtenerRedesPublicas } from '../Services/redesSociales.js';
 import { usuario, token, cerrarSesion, obtenerUsuario, limpiarSesion } from '../Services/auth.js';
 import {
-    Store, Search, ShoppingBag, Menu, X,
+    Home, Grid, Tag, Search, ShoppingBag, Menu, X,
     UserRound, ChevronRight, LogIn, LogOut,
     UserRoundPlus, LayoutDashboard, PackageSearch,
     Instagram, Facebook, MessageCircle, Link2, Heart, Music2, Send, Pin, Truck
@@ -24,6 +32,8 @@ const cantidadCarrito = computed(() =>
 );
 
 const agregarCarrito = (producto) => {
+    if(sincronizando.value)return
+    if(token.value && versionBolsa.value===null){cerrarModal();abrirBolsa();return}
 
     if (
         !producto || usuario.value?.role === 'admin' ||
@@ -51,8 +61,7 @@ const agregarCarrito = (producto) => {
         });
     }
 
-        console.log('Producto agregado:', producto);
-        console.log('Productos en el carrito:', carrito.value);
+        guardarBolsa();
 
         cerrarModal();
         carritoAbierto.value = true;
@@ -73,6 +82,7 @@ const cambiarCantidad = (id, cambio) => {
         nuevaCantidad <= Number(item.cantidad)
     ) {
         item.unidades = nuevaCantidad;
+        guardarBolsa();
     }
 };
 
@@ -80,10 +90,14 @@ const eliminarCarrito = (id) => {
     carrito.value = carrito.value.filter(
         item => item.id !== id
     );
+    guardarBolsa();
 };
 
 const completarCompra = () => {
     carrito.value = [];
+    avisoBolsa.value = "";
+    if(!token.value)guardarBolsa();
+    cargarCatalogo();
 };
 
 const cuentaAbierta = ref(false);
@@ -120,6 +134,13 @@ const productos = ref([]);
 const cargando = ref(true);
 const error = ref('');
 const menuAbierto = ref(false);
+function enfocarCatalogo(){
+    menuAbierto.value=false
+    cuentaAbierta.value=false
+    const campo=document.getElementById('buscar-yoly')
+    campo?.focus({preventScroll:true})
+    nextTick(()=>campo?.scrollIntoView({block:'center'}))
+}
 const modalAbierto = ref(false);
 const productoSeleccionado = ref(null);
 const cargandoDetalle = ref(false);
@@ -127,7 +148,13 @@ const errorDetalle = ref('');
 const imagenSeleccionada = ref(null);
 let solicitudDetalle = 0;
 
+function volverVitrina(){
+ carritoAbierto.value=false
+ menuAbierto.value=false
+ nextTick(()=>document.getElementById('catalogo')?.scrollIntoView({block:'start'}))
+}
 const verProducto = async (producto) => {
+    menuAbierto.value=false
     const solicitud = ++solicitudDetalle;
     modalAbierto.value = true;
     cargandoDetalle.value = true;
@@ -166,6 +193,10 @@ const cargarCatalogo = async () => {
         ]);
 
         productos.value = respuestaProductos.data;
+        if (!catalogoListo && Array.isArray(productos.value)) {
+            catalogoListo = true;
+            recuperarBolsa();
+        }
         categorias.value = respuestaCategorias.data.filter(
             categoria => categoria.estado === true
         );
@@ -178,12 +209,144 @@ const cargarCatalogo = async () => {
     }
 };
 
+const hayStock = p => p.estado === 'disponible' && Number(p.cantidad) > 0;
+
+const avisoBolsa = ref('')
+const claveBolsa = computed(() => {
+    if (!token.value) return 'yoly:carrito:v1:invitado'
+    const u = usuario.value
+    return u?.role === 'cliente' && u.id ? 'yoly:carrito:v1:cliente:' + u.id : null
+})
+const versionBolsa=ref(null), sincronizando=ref(false), errorBolsa=ref('')
+let ciclo=0
+const esCliente=computed(()=>!!token.value && usuario.value?.role==='cliente')
+function aplicarBolsa(d){
+ versionBolsa.value=d.version
+ carrito.value=d.items
+ avisoBolsa.value=d.ajustado?'Revisá las cantidades. Las existencias cambiaron.':''
+}
+async function sincronizar(items=null){
+ if(!esCliente.value||sincronizando.value)return
+ const turno=++ciclo, clave=claveBolsa.value
+ sincronizando.value=true
+ errorBolsa.value=''
+ try{
+  let d
+  if(items!==null && versionBolsa.value!==null){
+   d=(await apiNegocio.put('/carrito',{version:versionBolsa.value,items:items.map(({id,unidades})=>({id,unidades}))})).data
+  }else{
+   d=(await apiNegocio.get('/carrito')).data
+   if(turno!==ciclo)return
+   if(d.version===0 && clave){
+    let anterior
+    try{anterior=JSON.parse(localStorage.getItem(clave)||'[]')}catch{}
+    if(Array.isArray(anterior)&&anterior.length&&anterior.every(x=>Number.isSafeInteger(x?.id)&&x.id>0&&Number.isSafeInteger(x.unidades)&&x.unidades>0)){
+     d=(await apiNegocio.put('/carrito',{version:0,items:anterior})).data
+     try{localStorage.removeItem(clave)}catch{}
+    }
+   }
+  }
+  if(turno===ciclo)aplicarBolsa(d)
+ }catch(e){
+  if(turno!==ciclo)return
+  versionBolsa.value=null
+  errorBolsa.value='No se pudo sincronizar. Actualizá el carrito antes de continuar.'
+  if(e.response?.status===409){
+   try{
+    const r=await apiNegocio.get('/carrito')
+    if(turno===ciclo){
+     aplicarBolsa(r.data)
+     errorBolsa.value=''
+     avisoBolsa.value='El carrito cambió en otro dispositivo. Revisalo y repetí el último cambio si hace falta.'
+    }
+   }catch{}
+  }
+ }finally{if(turno===ciclo)sincronizando.value=false}
+}
+function abrirBolsa(){
+ menuAbierto.value=false
+ carritoAbierto.value=true
+ if(esCliente.value)sincronizar()
+}
+async function comprarBolsa(){
+ if(!esCliente.value||versionBolsa.value===null||sincronizando.value)throw new Error()
+ const turno=++ciclo
+ sincronizando.value=true
+ try{
+  const r=await apiNegocio.post('/carrito/confirmar',{version:versionBolsa.value,items:carrito.value.map(p=>({id:p.id,unidades:p.unidades,centavos:Math.round(Number(p.precio)*100)}))})
+  if(turno!==ciclo)throw new Error()
+  versionBolsa.value++
+  return r.data
+ }catch(e){
+  if(turno===ciclo){
+   versionBolsa.value=null
+   errorBolsa.value=e.response?.status===409?'El carrito cambió. Actualizalo para revisar los datos.':'Revisá Mis pedidos antes de volver a intentarlo y actualizá el carrito.'
+  }
+  throw e
+ }finally{if(turno===ciclo)sincronizando.value=false}
+}
+function guardarBolsa() {
+    if(token.value){sincronizar(carrito.value);return}
+    const clave = claveBolsa.value
+    if (!clave) return
+    try {
+        const lineas = carrito.value.map(({id, unidades}) => ({id, unidades}))
+        if (lineas.length) localStorage.setItem(clave, JSON.stringify(lineas))
+        else localStorage.removeItem(clave)
+    } catch {
+        avisoBolsa.value = 'El navegador no pudo guardar los cambios del carrito.'
+    }
+}
+function recuperarBolsa() {
+    if(token.value){sincronizar();return}
+    const clave = claveBolsa.value
+    if (!clave || !Array.isArray(productos.value)) return
+    try {
+        const datos = JSON.parse(localStorage.getItem(clave) || '[]')
+        if (!Array.isArray(datos)) throw new Error()
+        const actuales = new Map(productos.value.map(p => [String(p.id),p]))
+        const recuperados = []
+        let ajuste = false
+        for (const item of datos) {
+            const id = String(item?.id)
+            const p = actuales.get(id)
+            if (!p || !hayStock(p) || (p.categoria && p.categoria.estado !== true) ||
+                !Number.isSafeInteger(item.unidades) || item.unidades < 1) {
+                ajuste = true
+                continue
+            }
+            actuales.delete(id)
+            const unidades = Math.min(item.unidades, Number(p.cantidad))
+            if (unidades !== item.unidades) ajuste = true
+            recuperados.push({...p, unidades})
+        }
+        carrito.value = recuperados
+        if (ajuste) {
+            avisoBolsa.value = 'Ajustamos el carrito según las existencias actuales. Revisá las cantidades antes de confirmar.'
+            guardarBolsa()
+        }
+    } catch {
+        avisoBolsa.value = 'No se pudo recuperar el carrito guardado en este navegador.'
+    }
+}
+let catalogoListo = false
+watch(claveBolsa, () => {
+    ciclo++
+    versionBolsa.value=null
+    sincronizando.value=false
+    errorBolsa.value=''
+    carritoAbierto.value = false
+    carrito.value = []
+    avisoBolsa.value = ''
+    if (catalogoListo) recuperarBolsa()
+}, {flush:'sync'})
+
 const productosFiltrados = computed(() => {
     return productos.value.filter(producto => {
         const categoriaValida =
             !producto.categoria || producto.categoria.estado === true;
 
-        const disponible = producto.estado === 'disponible';
+        const disponible = ['disponible', 'agotado'].includes(producto.estado);
 
         const coincideCategoria =
             categoriaActiva.value === 'Todos' ||
@@ -221,7 +384,7 @@ const dialogoRedes = ref(null);
 let botonRedes = null;
 
 async function abrirRedes(evento) {
-    botonRedes = evento.currentTarget;
+    menuAbierto.value=false; botonRedes = evento.currentTarget;
     cuentaAbierta.value = false;
     redesAbiertas.value = true;
     await nextTick();
@@ -289,44 +452,52 @@ async function cargarRedes() {
 }
 
 onMounted(() => {
-    cargarCatalogo();
-    verificarSesion();
+    verificarSesion().finally(cargarCatalogo);
 });
 </script>
 
 <template>
     <div class="min-h-screen bg-[#FFFAFD]">
 
-        <header class="bg-white shadow-sm sticky top-0 z-30">
-            <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4">
+        <div v-if="avisoBolsa" role="status" class="flex items-center justify-center gap-3 bg-purple-100 p-3 text-sm text-purple-900">
+            {{ avisoBolsa }} <button type="button" aria-label="Cerrar aviso del carrito" @click="avisoBolsa=''"><X :size="18"/></button>
+        </div>
+        <!-- Aviso de cobertura de entregas -->
+        <div class="aviso-yoly">
+            <div class="max-w-7xl mx-auto flex items-center justify-center gap-2 text-sm font-medium">
+                <Truck :size="20" class="shrink-0" aria-hidden="true" />
+                <p>Realizamos entregas únicamente en La Ceiba, Atlántida.</p>
+            </div>
+        </div>
+
+        <header class="cabecera-yoly bg-white shadow-sm sticky top-0 z-30">
+            <div class="fila-yoly max-w-7xl mx-auto px-4 sm:px-6 py-4">
 
                 <div class="flex items-center justify-between gap-3">
-                    <div class="flex items-center gap-2">
-                        <div class="bg-pink-100 p-2 rounded-xl">
-                            <Store class="text-pink-600" :size="25" />
-                        </div>
+                    <h1 class="marca-yoly">
+                        <a href="#" :aria-label="negocio.nombre+', ir al inicio'">
+                            <img :src="negocio.logo"
+                                 :alt="negocio.nombre" style="object-fit:contain;max-height:80px">
+                        </a>
+                    </h1>
 
-                        <div>
-                            <h1 class="font-bold text-xl text-gray-800">
-                                Tienda Yoly
-                            </h1>
-                            <p class="text-xs text-gray-400">
-                                Moda y mucho más
-                            </p>
-                        </div>
-                    </div>
-
-                    <div class="flex items-center gap-2">
+                    <div class="acciones-cel flex items-center gap-2">
+                        <AvisosYoly v-if="token && usuario?.id && usuario.role === 'cliente'" :key="usuario.id" :cuenta="usuario"/>
+                        <a href="#buscar-yoly" @click.prevent="enfocarCatalogo" class="atajo lupa-yoly" aria-label="Buscar productos"><Search :size="20"/></a>
+                        <button v-if="usuario?.role !== 'admin'" type="button" class="atajo"
+                            @click="abrirBolsa()" :aria-label="'Carrito, ' + cantidadCarrito + ' productos'">
+                            <ShoppingBag :size="20"/><b v-if="cantidadCarrito">{{ cantidadCarrito }}</b>
+                        </button>
                         <div v-if="cuentaAbierta" class="fixed inset-0 z-40"
                             @click="cuentaAbierta = false" aria-hidden="true"></div>
                         <div class="relative z-50" @keydown.esc="cuentaAbierta = false">
-                            <button type="button" @click="cuentaAbierta = !cuentaAbierta"
+                            <button type="button" @click="menuAbierto=false; cuentaAbierta = !cuentaAbierta"
                                 :aria-expanded="cuentaAbierta" aria-label="Mi cuenta"
                                 class="flex items-center gap-2 p-2 text-pink-600 hover:bg-pink-50 rounded-xl">
                                 <UserRound :size="22" />
                                 <span v-if="usuario && token" class="hidden sm:inline text-sm font-medium">{{ usuario.name }}</span>
                             </button>
-                            <div v-if="cuentaAbierta" class="absolute right-0 mt-2 w-64 max-w-[85vw] bg-white rounded-2xl shadow-xl border border-pink-100 p-3">
+                            <div v-if="cuentaAbierta" class="panel-cuenta absolute right-0 mt-2 w-64 max-w-[85vw] bg-white rounded-2xl shadow-xl border border-pink-100 p-3">
                                 <template v-if="usuario && token">
                                     <div class="px-3 py-2 border-b border-pink-100 mb-2">
                                         <p class="font-semibold text-gray-800 break-words">Hola, {{ usuario.name }}</p>
@@ -337,6 +508,12 @@ onMounted(() => {
                                         <LayoutDashboard :size="18" class="text-pink-500" /> Panel administrativo
                                     </RouterLink>
 
+                                    <RouterLink v-if="usuario.role === 'admin'"
+                                        to="/perfil-admin"
+                                        @click="cuentaAbierta = false"
+                                        class="flex items-center gap-3 p-3 text-sm text-gray-700 hover:bg-pink-50 rounded-xl">
+                                        <UserRound :size="18" class="text-pink-500" /> Mi perfil
+                                    </RouterLink>
                                     <RouterLink v-if="usuario.role === 'cliente'"
                                         to="/mi-perfil"
                                         @click="cuentaAbierta = false"
@@ -375,9 +552,9 @@ onMounted(() => {
                         </div>
 
                         <button
-                            @click="menuAbierto = !menuAbierto"
+                            @click="cuentaAbierta=false; menuAbierto = !menuAbierto"
                             class="md:hidden p-2 text-pink-600 bg-pink-50 rounded-xl"
-                            aria-label="Abrir menú"
+                            :aria-expanded="menuAbierto" :aria-label="menuAbierto?'Cerrar menú':'Abrir menú'"
                         >
                             <Menu v-if="!menuAbierto" :size="23" />
                             <X v-else :size="23" />
@@ -404,10 +581,11 @@ onMounted(() => {
                     </RouterLink>
                 </nav>
 
-                <nav v-if="menuAbierto" class="md:hidden pt-4 border-t mt-4 space-y-3">
-                    <a href="#" @click="menuAbierto = false" class="block text-pink-600 font-semibold">Inicio</a>
-                    <a href="#catalogo" @click="menuAbierto = false" class="block text-gray-600">Catálogo</a>
-                    <a href="#categorias" @click="menuAbierto = false" class="block text-gray-600">Categorías</a>
+                <nav v-if="menuAbierto" aria-label="Navegación móvil" class="menu-cel md:hidden" @keydown.esc="menuAbierto=false">
+                    <button type="button" class="buscar-cel" @click="enfocarCatalogo"><Search :size="18"/>Buscar productos</button>
+                    <a href="#" @click="menuAbierto = false" class="block text-pink-600 font-semibold"><Home :size="18"/>Inicio</a>
+                    <a href="#catalogo" @click="menuAbierto = false" class="block text-gray-600"><Grid :size="18"/>Catálogo</a>
+                    <a href="#categorias" @click="menuAbierto = false" class="block text-gray-600"><Tag :size="18"/>Categorías</a>
                     <button type="button" @click="abrirRedes"
                         aria-haspopup="dialog" :aria-expanded="redesAbiertas"
                         class="inline-flex items-center gap-2 rounded-full border border-pink-200 bg-white px-4 py-1.5 font-medium text-gray-700 hover:bg-pink-50 hover:text-pink-600 transition">
@@ -426,23 +604,16 @@ onMounted(() => {
             </div>
         </header>
 
-        <!-- Aviso de cobertura de entregas -->
-        <div class="bg-pink-100 border-b border-pink-200 px-4 py-3 text-pink-800">
-            <div class="max-w-7xl mx-auto flex items-center justify-center gap-2 text-sm font-medium">
-                <Truck :size="20" class="shrink-0" aria-hidden="true" />
-                <p>Realizamos entregas únicamente en La Ceiba, Atlántida.</p>
-            </div>
-        </div>
+        <section class="portada-yoly">
 
-        <section class="px-4 py-12 sm:py-16 bg-gradient-to-r from-pink-100 to-purple-100">
             <div class="max-w-7xl mx-auto">
-                <div class="max-w-2xl">
-                    <span class="text-pink-700 text-sm font-semibold">
-                        BIENVENIDA A TIENDA YOLY
+                <div class="texto-yoly max-w-2xl">
+                    <span class="subtitulo-portada">
+                        BIENVENIDA A {{negocio.nombre.toUpperCase()}}
                     </span>
 
-                    <h2 class="text-3xl sm:text-5xl font-bold text-gray-800 mt-3 leading-tight">
-                        Encuentra lo que buscas en un solo lugar
+                    <h2 class="titulo-portada">
+                        Encuentra <em>lo que buscas</em><br>en un solo lugar
                     </h2>
 
                     <p class="text-gray-600 mt-4 leading-relaxed">
@@ -450,6 +621,7 @@ onMounted(() => {
                         carteras, perfumes y productos de cuidado personal.
                     </p>
 
+                    <div class="botones-yoly">
                     <a href="#catalogo"
                         class="inline-flex items-center gap-2 mt-7 bg-pink-500 hover:bg-pink-600 text-white px-6 py-3 rounded-xl font-semibold transition">
                         Ver catálogo
@@ -463,6 +635,7 @@ onMounted(() => {
                         <ShoppingBag :size="19" />
                         Pedido personalizado
                     </button>
+                    </div>
                 </div>
 
 
@@ -514,7 +687,7 @@ onMounted(() => {
                 <div class="flex items-center border border-pink-100 bg-white rounded-xl px-3">
                     <Search class="text-pink-400" :size="20" />
                     <input
-                        v-model="busqueda"
+                        id="buscar-yoly" aria-label="Buscar productos" v-model="busqueda"
                         type="search"
                         placeholder="Buscar producto..."
                         class="w-full sm:w-64 p-3 outline-none text-sm"
@@ -535,7 +708,7 @@ onMounted(() => {
             </div>
 
             <template v-else>
-                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+                <div class="vitrina grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
 
                     <article
                         v-for="producto in productosFiltrados"
@@ -571,12 +744,12 @@ onMounted(() => {
                                 {{ producto.condicion === 'nuevo' ? 'Nuevo' : 'Segunda mano' }}
                             </p>
 
-                            <p class="text-pink-600 font-bold mt-3">
-                                L {{ Number(producto.precio).toFixed(2) }}
+                            <p class="precio-cel text-pink-600 font-bold mt-3">
+                                L {{ Number(producto.precio).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}) }}
                             </p>
 
-                            <p class="text-xs text-gray-400 mt-1">
-                                Disponible
+                            <p class="text-xs mt-1 font-medium" :class="hayStock(producto) ? 'text-green-700' : 'text-rose-700'">
+                                {{ hayStock(producto) ? 'Disponible' : 'Agotado' }}
                             </p>
 
                             <button
@@ -599,14 +772,21 @@ onMounted(() => {
 
         <footer class="bg-white border-t border-pink-100 mt-10">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 text-center">
-                <h3 class="font-bold text-gray-800">Tienda Yoly</h3>
+                <h3 class="font-bold text-gray-800">{{negocio.nombre}}</h3>
 
                 <p class="text-sm text-gray-500 mt-2">
-                    Compras y pedidos en La Ceiba, Honduras.
+                    {{negocio.eslogan}}
+                </p>
+                <p class="whitespace-pre-line mt-2">{{negocio.direccion}}</p>
+                <p class="whitespace-pre-line">{{negocio.horario}}</p>
+                <p class="flex flex-wrap justify-center gap-4 text-pink-800 mt-3">
+                  <a v-if="negocio.telefono" :href="'tel:'+negocio.telefono">{{negocio.telefono}}</a>
+                  <a v-if="negocio.whatsapp" :href="'https://wa.me/'+negocio.whatsapp" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+                  <a v-if="negocio.correo" :href="'mailto:'+negocio.correo" style="overflow-wrap:anywhere">{{negocio.correo}}</a>
                 </p>
 
                 <p class="text-xs text-gray-400 mt-5">
-                    © 2026 Tienda Yoly. Todos los derechos reservados.
+                    © {{new Date().getFullYear()}} {{negocio.nombre}}. Todos los derechos reservados.
                 </p>
             </div>
         </footer>
@@ -645,16 +825,16 @@ onMounted(() => {
                             <span class="text-sm text-gray-600 break-words max-w-full group-hover:text-pink-700">{{ red.nombre }}</span>
                         </a>
                     </div>
-                    <p class="mt-6 border-t border-gray-100 pt-6 text-center text-xs text-gray-400">Tienda Yoly · Moda y mucho más ♡</p>
+                    <p class="mt-6 border-t border-gray-100 pt-6 text-center text-xs text-gray-400">{{negocio.nombre}} · {{negocio.eslogan}} ♡</p>
                 </div>
             </dialog>
         </Teleport>
 
         <Teleport to="body">
             <div v-if="modalAbierto" @click.self="cerrarModal"
-                class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+                class="fondo-ficha fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
                 <div role="dialog" aria-modal="true" aria-label="Detalles del producto"
-                    class="bg-white rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-xl">
+                    class="detalle-cel bg-white rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-xl">
                     <div class="flex items-center justify-between p-5 border-b border-pink-100">
                         <h2 class="text-xl font-bold text-gray-800">Detalles del producto</h2>
                         <button @click="cerrarModal" aria-label="Cerrar detalles"
@@ -679,7 +859,7 @@ onMounted(() => {
                                 </div>
                             </div>
                             <div class="flex gap-2 mt-4 overflow-x-auto">
-                                <button v-for="imagen in productoSeleccionado.imagenes || []" :key="imagen.id"
+                                <button v-for="(imagen,indice) in productoSeleccionado.imagenes || []" :aria-label="'Ver foto '+(indice+1)" :aria-pressed="imagenSeleccionada === '/storage/'+imagen.ruta_imagen" :key="imagen.id"
                                     @click="imagenSeleccionada = `/storage/${imagen.ruta_imagen}`"
                                     class="w-16 h-16 shrink-0 rounded-lg overflow-hidden border border-pink-200 hover:border-pink-500">
                                     <img :src="`/storage/${imagen.ruta_imagen}`" :alt="productoSeleccionado.nombre"
@@ -692,7 +872,7 @@ onMounted(() => {
                                 {{ productoSeleccionado.categoria?.nombre || 'Sin categoría' }}
                             </span>
                             <h2 class="text-3xl font-bold text-gray-800 mt-2">{{ productoSeleccionado.nombre }}</h2>
-                            <p class="text-3xl font-bold text-pink-600 mt-4">L {{ Number(productoSeleccionado.precio).toFixed(2) }}</p>
+                            <p class="text-3xl font-bold text-pink-600 mt-4">L {{ Number(productoSeleccionado.precio).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2}) }}</p>
                             <div class="mt-6">
                                 <h3 class="font-semibold text-gray-800">Descripción</h3>
                                 <p class="text-gray-600 mt-2 leading-relaxed">{{ productoSeleccionado.descripcion || 'Sin descripción disponible.' }}</p>
@@ -725,9 +905,9 @@ onMounted(() => {
     v-if="usuario?.role !== 'admin'"
     type="button"
     @click="agregarCarrito(productoSeleccionado)"
-    :disabled="productoSeleccionado.estado !== 'disponible' || !(Number(productoSeleccionado.cantidad) > 0)"
+    :disabled="sincronizando || productoSeleccionado.estado !== 'disponible' || !(Number(productoSeleccionado.cantidad) > 0)"
     class="w-full mt-6 bg-pink-500 hover:bg-pink-600 text-white py-3 rounded-xl font-semibold disabled:opacity-50">
-                        Agregar al carrito
+                        {{ hayStock(productoSeleccionado) ? 'Agregar al carrito' : 'Agotado' }}
                     </button>
 
                     <!-- CONTINUAR EXPLORANDO -->
@@ -743,21 +923,10 @@ onMounted(() => {
             </div>
         </Teleport>
 
-        <!-- CARRITO DE COMPRAS -->
-        <button
-            v-if="usuario?.role !== 'admin'"
-            type="button"
-            @click="carritoAbierto = true"
-            class="fixed bottom-6 right-6 z-40 bg-pink-500 hover:bg-pink-600 text-white rounded-full shadow-xl px-5 py-4 flex items-center gap-2"
-        >
-            <ShoppingBag :size="22" />
-            Carrito ({{ cantidadCarrito }})
-        </button>
-
         <CarritoCompras
             v-if="carritoAbierto && usuario?.role !== 'admin'"
-            :items="carrito"
-            @cerrar="carritoAbierto = false"
+            :items="carrito" :comprar="comprarBolsa" :ocupado="sincronizando" :fallo="errorBolsa" :aviso="avisoBolsa" @actualizar="sincronizar()"
+            @catalogo="volverVitrina" @cerrar="carritoAbierto = false"
             @eliminar="eliminarCarrito"
             @cantidad="cambiarCantidad"
             @completado="completarCompra"
@@ -769,3 +938,220 @@ onMounted(() => {
         />
     </div>
 </template>
+
+
+<style scoped>
+@import url('https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,400;1,400&display=swap');
+
+
+.aviso-yoly { padding: 7px 12px; color:#92134c; background:#fce7f3; text-align:center }
+.aviso-yoly > div { font-size:13px }
+.cabecera-yoly h1 { font: bold 24px Georgia,serif; color:#532139 }
+.cabecera-yoly h1 + p { color:#806575 }
+.cabecera-yoly nav a:hover { color:#be185d }
+.cabecera-yoly nav button { border:none; padding:0 }
+.cabecera-yoly button[aria-label="Mi cuenta"] span { max-width:120px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+@media(min-width:1100px) {
+    .fila-yoly { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:24px }
+    .fila-yoly > div:first-child { display:contents }
+    .fila-yoly > div:first-child > div:last-child { grid-column:3; grid-row:1 }
+    .fila-yoly > nav:first-of-type { grid-column:2; grid-row:1; justify-content:center; margin:0; gap:clamp(16px,2vw,32px) }
+}
+.portada-yoly {
+    display:grid; align-items:center;
+    background:#f9dce1 url('/imagenes/yoly-moda.webp') 36% top / cover no-repeat;
+    padding:clamp(32px,3vw,56px) 5%;
+    min-height:min(33.33vw,580px);
+}
+.portada-yoly > div { width:100%; max-width:1280px }
+.texto-yoly { width:50%; max-width:620px }
+.subtitulo-portada { display:block; margin-bottom:14px; color:#9d174d; font:500 12px Arial,sans-serif; letter-spacing:2px }
+.titulo-portada { font:400 clamp(32px,3.65vw,54px)/1.12 'Bodoni Moda',Georgia,serif; letter-spacing:-.035em; color:#292124 }
+.titulo-portada em { font-style:italic; color:#ab1554 }
+.texto-yoly p { max-width:510px; color:#594552 }
+.botones-yoly { margin-top:22px; display:flex; flex-wrap:wrap; gap:12px }
+.botones-yoly > * { margin:0; justify-content:center; font-size:15px; padding:12px 19px; border-radius:7px }
+.botones-yoly a { background:#c41361; color:white }
+.botones-yoly a:hover { background:#9d174d }
+.botones-yoly button { background:#fff7fa; border-color:#c41361; color:#a21050 }
+.botones-yoly button:hover { background:#fce7f3 }
+#catalogo,#categorias { scroll-margin-top:135px }
+@media(max-width:1099px) {
+    .fila-yoly { padding-block:10px }
+    .fila-yoly > nav:first-of-type { margin-top:10px; justify-content:center; gap:22px }
+    .botones-yoly > * { font-size:14px; padding:10px 13px }
+}
+@media(max-width:850px) {
+    .portada-yoly { background-position:35% center; padding-inline:4% }
+    .texto-yoly { width:55% }
+}
+@media(max-width:700px) {
+    .aviso-yoly > div { font-size:11px; line-height:1.4 }
+    .cabecera-yoly h1 { font-size:20px }
+    .portada-yoly { display:block; background:#f9dce1; padding:28px 0 0 }
+    .portada-yoly::after { content:''; display:block; height:clamp(155px,49vw,235px); background:url('/imagenes/yoly-moda.webp') 92% top / auto 100% no-repeat }
+    .texto-yoly { width:100%; padding:0 5% 14px }
+    .titulo-portada { font-size:clamp(30px,8vw,42px) }
+    .subtitulo-portada { font-size:11px }
+    .texto-yoly p { font-size:14px }
+    .botones-yoly { gap:8px; margin-top:16px }
+    .botones-yoly > * { flex:auto; font-size:13px; padding:11px 8px; gap:4px }
+}
+.atajo { position:relative; display:grid; place-items:center; color:#be185d; width:36px; height:40px; cursor:pointer }
+.atajo b { position:absolute; top:0; right:0; background:#be185d; color:white; border-radius:20px; font-size:11px; padding:1px 5px }
+#buscar-yoly { scroll-margin-top:170px }
+@media(max-width:1150px) {
+    .cabecera-yoly button[aria-label="Mi cuenta"] span { max-width:65px }
+}
+@media(max-width:520px) {
+    .fila-yoly { padding-inline:10px }
+    .fila-yoly > div:first-child > div:last-child { gap:0 }
+    .cabecera-yoly h1 { font-size:17px }
+    .cabecera-yoly h1 + p { font-size:10px }
+    .cabecera-yoly .menu-cuenta, .cabecera-yoly div.z-50 > div.absolute { right:-32px }
+    .atajo { width:32px }
+}
+@media(max-width:360px) {
+    .fila-yoly > div:first-child > div:first-child > div:first-child { display:none }
+}
+/* Colores del catálogo */
+.min-h-screen { background-color: #fdf2f8; }
+
+#categorias {
+    background-color: #fce7f3;
+    box-shadow: 0 0 0 100vmax #fce7f3;
+    clip-path: inset(0 -100vmax);
+}
+
+#categorias h2, #catalogo h2, footer h3 { color: #831843; }
+
+#categorias button.bg-white {
+    background-color: #fffafd;
+    border-color: #f9a8d4;
+    color: #672044;
+}
+
+#categorias button.bg-pink-500, #categorias button:hover {
+    background-color: #be185d;
+    color: white;
+}
+
+#catalogo article {
+    background-color: white;
+    border-color: #f5c5db;
+    box-shadow: 0 4px 16px #83184314;
+}
+
+#catalogo article:hover {
+    border-color: #ed91bb;
+    box-shadow: 0 8px 24px #83184324;
+}
+
+#catalogo article h3, #catalogo input { color: #502039; }
+#catalogo .text-gray-400, #catalogo .text-gray-500, footer p { color: #735466; }
+#catalogo article .text-purple-500 { color: #814498; }
+#catalogo article .text-pink-600 { color: #b41056; }
+#catalogo article button { background-color: #fce7f3; color: #9d174d; }
+#catalogo article button:hover { background-color: #be185d; color: white; }
+#catalogo .border-pink-100 { border-color: #edb7d1; }
+#catalogo input::placeholder { color: #805d70; }
+
+footer {
+    background-color: #fce7f3;
+    border-color: #f9a8d4;
+}
+.cabecera-yoly .marca-yoly {
+    width: clamp(125px, 38vw, 190px);
+    min-width: 0;
+    margin: 0;
+}
+
+.marca-yoly a, .marca-yoly img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+@media(max-width:767px){
+ .fila-yoly{padding:9px clamp(8px,3vw,18px)}
+ .fila-yoly>div:first-child{gap:6px}
+ .fila-yoly>div:first-child>.acciones-cel{gap:0;flex:none}
+ .acciones-cel .atajo,.acciones-cel>button,.acciones-cel button[aria-label="Mi cuenta"],.acciones-cel :deep(.campana){width:44px;height:44px;padding:0;display:grid;place-items:center}
+ .acciones-cel :deep(.campana b){right:0;top:0}
+ .acciones-cel button[aria-label="Mi cuenta"] span{display:none}
+ .cabecera-yoly .marca-yoly{width:min(36vw,172px);flex-shrink:1}
+ .cabecera-yoly div.z-50>div.absolute{max-height:68dvh;overflow:auto;right:-38px;max-width:calc(100vw - 36px)}
+ .menu-cel{margin-top:9px;border-top:1px solid #efc9da;padding:6px;max-height:65dvh;overflow:auto}
+ .cabecera-yoly .menu-cel>*{display:flex;align-items:center;min-height:46px;gap:8px;padding:8px 12px;width:100%;border-radius:12px;text-align:left;color:#63223e}
+ .cabecera-yoly .menu-cel>*:hover,.cabecera-yoly .menu-cel>*:focus-visible{background:#fbe4ef}
+ .cabecera-yoly .menu-cel .buscar-cel{display:none}
+ #categorias,#catalogo,#buscar-yoly{scroll-margin-top:92px}
+ #categorias,#catalogo{padding-top:26px;padding-inline:clamp(12px,3.5vw,20px)}
+ #categorias h2{margin-bottom:13px}
+ #categorias>div{gap:9px;scrollbar-width:thin;padding-bottom:8px}
+ #categorias button,.botones-yoly>*{min-height:44px}
+ #buscar-yoly{font-size:16px;min-width:0}
+ #catalogo .vitrina{gap:12px}
+ #catalogo article{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+ #catalogo article>div:first-child{flex:none;width:100%}
+ #catalogo article>div:last-child{flex:1;display:flex;flex-direction:column;padding:12px}
+ #catalogo article h3{font-size:15px;line-height:1.3}
+ #catalogo article .precio-cel{margin-top:auto;padding-top:10px;font-size:17px}
+ #catalogo article button{min-height:44px;font-size:14px}
+ footer{overflow-wrap:anywhere}
+}
+@media(max-width:374px){
+ .acciones-cel .lupa-yoly{display:none}
+ .cabecera-yoly .menu-cel .buscar-cel{display:flex}
+ .botones-yoly>*{flex-basis:100%}
+ #catalogo .vitrina{gap:8px}
+ #catalogo article>div:last-child{padding:9px}
+}
+@media(max-width:309px){#catalogo .vitrina{grid-template-columns:1fr}}
+
+@media(max-width:767px){
+ .cabecera-yoly:has(.menu-cel){background:#fff6fa}
+ .cabecera-yoly .menu-cel{background:#fceaf2;border-radius:17px;border:1px solid #f0d3e1;padding:6px}
+ .cabecera-yoly .menu-cel>*{background:transparent;gap:13px;font-weight:600;color:#62243f}
+ .menu-cel svg{color:#9b124b;flex:none}
+ .fondo-ficha{padding:10px;z-index:110}
+ .detalle-cel{background:#fff7fb;max-height:94dvh;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cb8ba8 transparent;overflow-wrap:anywhere}
+ .detalle-cel>div:first-child{position:sticky;top:0;z-index:2;background:#fceaf2;padding:8px 12px 8px 16px}
+ .detalle-cel>div:first-child h2{font:bold 20px Georgia;color:#60213c}
+ .detalle-cel>div:first-child button{width:44px;height:44px;display:grid;place-items:center;color:#961049}
+ .detalle-cel>.grid{padding:14px 16px calc(20px + env(safe-area-inset-bottom));gap:16px;grid-template-columns:minmax(0,1fr)}
+ .detalle-cel .aspect-square{width:100%;height:min(36dvh,340px);aspect-ratio:auto;background:#f9e9f2}
+ .detalle-cel button[aria-pressed]{width:58px;height:58px}
+ .detalle-cel button[aria-pressed=true]{border:2px solid #99134e}
+ .detalle-cel .mt-6{margin-top:16px}
+ .detalle-cel .border-b{border-color:#edd3e0}
+ .detalle-cel .text-3xl{font-size:24px;line-height:1.2;color:#651e41}
+ .detalle-cel button.w-full{min-height:46px;border-color:#cc8eac;color:#951046}
+ .detalle-cel button.bg-pink-500{color:white;background:#99134d}
+ .detalle-cel button.w-full:disabled{opacity:1;background:#eedfe7;color:#694559}
+}
+.cabecera-yoly .panel-cuenta{background:#fff6fa;border:1px solid #edcfdf;box-shadow:0 12px 32px #5e173526;overflow-wrap:anywhere}
+.panel-cuenta>.border-b{border:0;background:#f1e8fa;border-radius:12px;padding:12px 14px}
+.panel-cuenta p.font-semibold,.panel-cuenta a{color:#572139}
+.panel-cuenta .text-gray-500{color:#76536b}
+.panel-cuenta a svg,.panel-cuenta button.text-red-600{color:#97134b}
+.panel-cuenta a:hover,.panel-cuenta button:hover,.panel-cuenta a:focus-visible{background:#fbe2ef}
+@media(min-width:768px){
+ .detalle-cel{background:#fff7fb;color:#512139;border:1px solid #efd1de;scrollbar-width:thin;scrollbar-color:#ce8fac transparent;overscroll-behavior:contain;overflow-wrap:anywhere}
+ .detalle-cel>div:first-child{position:sticky;top:0;z-index:2;background:#fbe8f1;padding:14px 22px;border-color:#eccedc}
+ .detalle-cel>div:first-child button{color:#921448}
+ .detalle-cel h2{font:bold 29px/1.2 Georgia,serif;color:#571d38}
+ .detalle-cel>div:first-child h2{font-size:24px}
+ .detalle-cel .aspect-square{background:#f4eaf7}
+ .detalle-cel button[aria-pressed=true]{border:2px solid #99144e}
+ .detalle-cel .border-b{border-color:#e9ccdc}
+ .detalle-cel .text-gray-500,.detalle-cel .text-gray-600{color:#6c4b60}
+ .detalle-cel .text-pink-600,#catalogo article .precio-cel{color:#971348;font-variant-numeric:tabular-nums}
+ .detalle-cel .text-green-600{color:#096448}
+ .detalle-cel .text-red-500{color:#9f2144}
+ .detalle-cel button.w-full{border-color:#e6bed2;background:#fbe6f0;color:#8c1245}
+ .detalle-cel button.bg-pink-500{color:#fff;background:#99144e}
+ .detalle-cel button.bg-pink-500:enabled:hover{background:#7d103f}
+ .detalle-cel button.w-full:disabled{opacity:1;background:#eddfeb;color:#684058}
+}
+</style>

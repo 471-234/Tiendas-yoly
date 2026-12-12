@@ -2,7 +2,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue';
 import {
-    Tags, Plus, Search, Pencil, Trash2,
+    ArrowLeft, Tags, Plus, Search, Pencil, Trash2,
     X, LoaderCircle, CheckCircle2, AlertCircle
 } from 'lucide-vue-next';
 
@@ -215,7 +215,12 @@ onMounted(cargarCategorias);
 </script>
 
 <template>
-    <section class="space-y-6">
+    <section class="yoly-page space-y-6">
+
+        <RouterLink to="/inicio" class="inline-flex min-h-11 items-center gap-2 text-pink-600 volver-panel">
+            <ArrowLeft :size="18" aria-hidden="true" />
+            Volver al panel
+        </RouterLink>
 
         <!-- Encabezado -->
         <div class="flex flex-col sm:flex-row sm:items-center
@@ -243,7 +248,7 @@ onMounted(cargarCategorias);
         </div>
 
         <!-- Tarjetas de resumen -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="yoly-stats grid grid-cols-1 sm:grid-cols-3 gap-4">
 
             <article class="bg-white p-5 rounded-2xl border border-pink-100 shadow-sm">
                 <div class="flex items-center gap-3">
@@ -313,7 +318,7 @@ onMounted(cargarCategorias);
                     flex flex-col sm:flex-row gap-3">
 
             <div class="flex items-center gap-2 border border-gray-200
-                        rounded-xl px-3 flex-1">
+                        yoly-search rounded-xl px-3 flex-1">
 
                 <Search :size="20" class="text-pink-400" />
 
@@ -462,7 +467,7 @@ onMounted(cargarCategorias);
             <div
                 v-if="modalAbierto"
                 @click.self="cerrarModal"
-                class="fixed inset-0 z-[60] bg-black/40
+                class="yoly-layer fixed inset-0 z-[60] bg-black/40
                        flex items-center justify-center p-4"
             >
                 <div role="dialog" aria-modal="true"
@@ -611,7 +616,7 @@ onMounted(cargarCategorias);
 
             <!-- Modal de eliminación -->
             <div v-if="modalEliminar"
-                class="fixed inset-0 z-[60] bg-black/40
+                class="yoly-layer fixed inset-0 z-[60] bg-black/40
                        flex items-center justify-center p-4">
 
                 <div role="dialog" aria-modal="true"
@@ -666,3 +671,76 @@ onMounted(cargarCategorias);
         </Teleport>
     </section>
 </template>
+
+<style scoped>
+.yoly-page a.volver-panel, .yoly-page a.volver-panel.text-pink-600:is(:hover,:active,:focus) { text-decoration: none; transition: color .15s ease; }
+.yoly-page a.volver-panel.text-pink-600:hover { color: #c31964; }
+.yoly-page a.volver-panel.text-pink-600:active { color: #641034; }
+
+.yoly-page {width:100%;max-width:96rem;margin:auto;min-height:100vh;padding:clamp(1rem,3vw,2.6rem);background:#fff6fa;color:#502338}
+.yoly-page :is(h1,h2),.yoly-layer :is(h2,h3){font-family:Georgia,serif;color:#542038;line-height:1.15;font-weight:700}
+.yoly-page h1,.yoly-page h2.text-2xl {font-size:clamp(1.9rem,4vw,2.9rem)}
+.yoly-page h2,.yoly-layer :is(h2,h3.text-xl){font-size:clamp(1.3rem,2.5vw,1.7rem)}
+:is(.yoly-page,.yoly-layer) .text-gray-500{color:#76596a}
+.yoly-page .bg-white.rounded-2xl{border:1px solid #edd4df;border-radius:1.2rem;box-shadow:0 4px 14px #72163d08;min-width:0}
+.yoly-page :is(a,button):is(.text-pink-600,.text-pink-700){color:#941047;font-weight:600}
+:is(.yoly-page,.yoly-layer) button:is(.bg-pink-500,.bg-pink-600){background:#99134d;color:white;font-weight:650;border-radius:.85rem}
+:is(.yoly-page,.yoly-layer) button:is(.bg-pink-500,.bg-pink-600):enabled:hover{background:#79103f}
+:is(.yoly-page,.yoly-layer) :focus-visible{outline:2px solid #ac2161;outline-offset:2px}
+
+.yoly-page .yoly-stats>.bg-white{background:#fbe2ed;padding:1.15rem;color:#84214a}
+.yoly-page .yoly-stats>:nth-child(2){background:#def5eb;color:#116345;border-color:#c5e6da}
+.yoly-page .yoly-stats>:nth-child(3){background:#efe8fd;color:#65369d;border-color:#e0d4f6}
+.yoly-page .yoly-stats>.border-red-100{background:#ffe6e5;color:#ac2739;border-color:#f7cece}
+.yoly-page .yoly-stats>:nth-child(4){background:#efe8fd;color:#634488}
+.yoly-stats :is(p,svg){color:inherit}
+@media(max-width:639px){
+.yoly-page .yoly-stats{gap:.65rem}
+.yoly-page .yoly-stats>.bg-white{padding:.9rem}
+.yoly-stats:not(.grid-cols-2)>div{display:flex;align-items:center;gap:.7rem}
+.yoly-stats:not(.grid-cols-2)>div>*{margin:0}
+.yoly-stats:not(.grid-cols-2)>div>.text-3xl{order:3;margin-left:auto;font-size:1.5rem}
+}
+
+.yoly-page .bg-white.p-4{background:#fcebf3}
+:is(.yoly-page,.yoly-layer) :is(input:not([type=checkbox]):not([type=file]),textarea,select){background:white;border:1px solid #dfbfce;color:#512136;border-radius:.85rem;min-width:0;max-width:100%}
+.yoly-page .overflow-x-auto{max-width:100%;overscroll-behavior-x:contain}
+.yoly-page table{width:100%;min-width:44rem;color:#492639}
+.yoly-page thead tr,.yoly-page thead th{background:#f1e9fc;color:#582444}
+.yoly-page tbody tr:nth-child(even){background:#fff8fb}
+.yoly-page tbody tr:hover{background:#fcebf3}
+.yoly-page td:last-child button{min-width:2.5rem;min-height:2.5rem;display:inline-grid;place-items:center;border-radius:.8rem}
+.yoly-layer{background:#34132b69;backdrop-filter:blur(3px)}
+.yoly-layer>.bg-white{background:#fff7fb;color:#502338;border:1px solid #efd4e1;border-radius:1.3rem;max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;scrollbar-color:#dca6bf transparent;overflow-wrap:anywhere}
+.yoly-layer>.bg-white>.border-b:first-child{position:sticky;top:0;z-index:2;background:#fbe7f1;border-color:#eac8da}
+.yoly-layer label{color:#552238}
+.yoly-layer input[type=checkbox]{accent-color:#99134d}
+@media(max-width:639px){
+.yoly-layer{padding:.65rem}
+.yoly-layer :is(.p-6,.p-5){padding:1rem}
+.yoly-layer .justify-end.gap-3{flex-wrap:wrap}
+.yoly-page :is(th,td){padding:.8rem}
+}
+
+.yoly-page .yoly-search{background:white;border-color:#dfbfce;min-width:0;flex-basis:auto}
+.yoly-page .yoly-search:focus-within{outline:2px solid #ac2161}
+.yoly-page .yoly-search input[type=search]:not([type=file]){background:transparent;border:0;outline:none;flex:1}
+@media(max-width:767px){
+.yoly-page table,.yoly-page tbody{display:block;width:100%;min-width:0}
+.yoly-page thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.yoly-page tbody{padding:.7rem;background:#fcebf3}
+.yoly-page tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.55rem;background:white;border:1px solid #efd4e1;border-radius:1rem;padding:1rem}
+.yoly-page tr+tr{margin-top:.75rem}
+.yoly-page tbody td{padding:0;overflow-wrap:anywhere;white-space:normal}
+.yoly-page td:first-child{grid-area:1/1;font-size:.8rem}
+.yoly-page td:not([colspan]):first-child::before{content:'ID '}
+.yoly-page td:nth-child(2){grid-area:2/1/3/3;color:#582039;font-size:1.1rem}
+.yoly-page td:nth-child(3){grid-area:3/1/4/3;padding-bottom:.8rem;border-bottom:1px solid #f4dfea}
+.yoly-page td:nth-child(4){grid-area:4/1}
+.yoly-page td:nth-child(4)::before{content:'Productos · '}
+.yoly-page td:nth-child(5){grid-area:1/2}
+.yoly-page td:nth-child(6){grid-area:4/2}
+.yoly-page tbody td:last-child button{width:44px;height:44px}
+.yoly-page tbody td[colspan]{grid-column:1/-1;padding:1rem}
+}
+</style>

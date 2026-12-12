@@ -47,7 +47,39 @@ class PagoController extends Controller
             ], 403);
         }
 
+        if ($request->boolean('recibo')) {
+            abort_unless($pago->estado === 'confirmado', 422, 'Solo hay recibos para pagos confirmados.');
+            $registro = DB::table('recibos_yoly')->where('pago_id', $pago->id)->value('datos');
+            $datos = $registro === null
+                ? $this->datosRecibo($pago->pedido, $pago, null)
+                : json_decode($registro, true, 512, JSON_THROW_ON_ERROR);
+            return response()->json(['recibo' => $datos])->header('Cache-Control', 'private, no-store');
+        }
+
         return response()->json($pago);
+    }
+
+    private function datosRecibo(Pedido $pedido, Pago $pago, ?int $anterior): array
+    {
+        $cliente = $pedido->cliente;
+        $monto = $this->centavos($pago->monto);
+        $total = $this->centavos($pedido->total);
+        return [
+            'numero' => 'CP-' . str_pad((string) $pago->id, 6, '0', STR_PAD_LEFT),
+            'pedido' => $pedido->id,
+            'codigo' => $pedido->codigo_seguimiento,
+            'cliente' => trim(($cliente?->nombre ?? '') . ' ' . ($cliente?->apellido ?? '')),
+            'fecha' => substr((string) $pago->getRawOriginal('fecha_pago'), 0, 10),
+            'confirmacion' => $anterior === null ? null : now('America/Tegucigalpa')->format('d/m/Y H:i'),
+            'metodo' => $pago->metodo_pago === 'efectivo' ? 'Efectivo' : 'Transferencia bancaria',
+            'productos' => $pedido->detalles()->orderBy('id')->get()->map(fn ($d) =>
+                $d->cantidad . ' x ' . $d->nombre_producto
+            )->values()->all(),
+            'monto' => $monto,
+            'total' => $anterior === null ? null : $total,
+            'anterior' => $anterior,
+            'saldo' => $anterior === null ? null : $total - $anterior - $monto,
+        ];
     }
 
     // REGISTRAR PAGO
@@ -154,6 +186,9 @@ class PagoController extends Controller
                 ], 422);
             }
 
+                if ($pedido->plan_cliente && !empty($datos['cuota_id'])) {
+                    return response()->json(['message'=>'El plan distribuye los abonos automáticamente.'],422);
+                }
                 // VALIDAR LA CUOTA DEL PEDIDO
                 if (!empty($datos['cuota_id'])) {
 
@@ -331,7 +366,16 @@ public function confirmar(Request $request, $id)
 
         // CONFIRMAR PAGO
         $pago->estado = 'confirmado';
-        $pago->save();
+        $pago->saveOrFail();
+
+        // El pedido sigue bloqueado dentro de la transacción de confirmación.
+        DB::table('recibos_yoly')->insert([
+            'pago_id' => $pago->id,
+            'datos' => json_encode(
+                $this->datosRecibo($pedido, $pago, $this->centavos($total)),
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE
+            ),
+        ]);
 
         // ACTUALIZAR ESTADO DE LA CUOTA
         if ($cuota) {
@@ -353,6 +397,22 @@ public function confirmar(Request $request, $id)
         $totalPagadoPedido = $pedido->pagos()
             ->where('estado', 'confirmado')
             ->sum('monto');
+
+        if ($pedido->plan_cliente) {
+            $cuotas = $pedido->cuotas()->orderBy('numero_cuota')->lockForUpdate()->get();
+            $saldo = max(0, $this->centavos($pedido->total) - $this->centavos($totalPagadoPedido));
+            $resto = max(0, $cuotas->sum(fn ($c) => $this->centavos($c->monto)) - $saldo);
+            foreach ($cuotas as $fila) {
+                $monto = $this->centavos($fila->monto);
+                $fila->estado = $resto >= $monto ? 'pagada' : ($resto > 0 ? 'parcial' : 'pendiente');
+                $resto = max(0, $resto - $monto);
+                $fila->save();
+            }
+        }
+        if ($pedido->recordatorio_pago) {
+            $pedido->recordatorio_pago = null;
+            $pedido->save();
+        }
 
         // ACTUALIZAR ESTADO DEL PEDIDO NORMAL
         if (
@@ -399,9 +459,17 @@ public function rechazar(Request $request, $id)
         ], 403);
     }
 
+    $datos = $request->validate([
+        'motivo_rechazo' => ['required', 'string', 'max:500', 'regex:/\S/u'],
+    ], [
+        'motivo_rechazo.required' => 'Indicá por qué rechazás el pago.',
+        'motivo_rechazo.regex' => 'El motivo no puede contener solo espacios.',
+        'motivo_rechazo.max' => 'El motivo admite hasta 500 caracteres.',
+    ]);
+
     $pedidoId = Pago::findOrFail($id)->pedido_id;
 
-    return DB::transaction(function () use ($id, $pedidoId) {
+    return DB::transaction(function () use ($id, $pedidoId, $datos) {
 
         $pedido = Pedido::whereKey($pedidoId)
             ->lockForUpdate()
@@ -420,6 +488,7 @@ public function rechazar(Request $request, $id)
 
         // RECHAZAR EL PAGO
         $pago->estado = 'rechazado';
+        $pago->motivo_rechazo = trim($datos['motivo_rechazo']);
         $pago->save();
 
         // CALCULAR PAGOS CONFIRMADOS

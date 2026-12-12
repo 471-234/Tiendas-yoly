@@ -256,6 +256,7 @@ const guardarProducto = async () => {
         let respuesta;
 
         if (editando.value) {
+            datos.cantidad_original = Number(productoSeleccionado.value.cantidad);
             respuesta = await actualizarProducto(
                 productoSeleccionado.value.id,
                 datos
@@ -441,12 +442,12 @@ onMounted(cargarDatos);
 </script>
 
 <template>
-    <div class="min-h-screen bg-[#FFF8FC] p-4 sm:p-6 lg:p-10">
+    <div class="yoly-page min-h-screen bg-[#FFF8FC] p-4 sm:p-6 lg:p-10">
 
         <!-- ENCABEZADO -->
         <RouterLink
             to="/inicio"
-            class="inline-flex items-center gap-2 text-pink-600
+            class="volver-panel inline-flex items-center gap-2 text-pink-600
                    hover:text-pink-800 mb-6"
         >
             <ArrowLeft :size="18" />
@@ -478,7 +479,7 @@ onMounted(cargarDatos);
         </div>
 
         <!-- TARJETAS DE RESUMEN -->
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+        <div class="yoly-stats grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
 
             <div class="bg-white border border-pink-100
                         rounded-2xl p-5 shadow-sm">
@@ -651,19 +652,21 @@ onMounted(cargarDatos);
                             </div>
                         </td>
 
-                        <td class="p-4 text-gray-600">
+                        <td data-label="Categoría" class="p-4 text-gray-600">
                             {{ producto.categoria?.nombre || 'Sin categoría' }}
                         </td>
 
-                        <td class="p-4 font-semibold text-pink-600">
+                        <td data-label="Precio" class="p-4 font-semibold text-pink-600">
                             {{ formatoPrecio(producto.precio) }}
                         </td>
 
-                        <td class="p-4">
+                        <td data-label="Cantidad" class="p-4">
                             {{ producto.cantidad }}
+                            <span v-if="producto.estado === 'disponible' && producto.cantidad > 0 && producto.cantidad <= 3"
+                                class="block text-xs text-amber-800 font-medium">Pocas existencias</span>
                         </td>
 
-                        <td class="p-4 text-gray-600">
+                        <td data-label="Condición" class="p-4 text-gray-600">
                             {{
                                 producto.condicion === 'nuevo'
                                     ? 'Nuevo'
@@ -671,7 +674,7 @@ onMounted(cargarDatos);
                             }}
                         </td>
 
-                        <td class="p-4">
+                        <td data-label="Estado" class="p-4">
                             <span
                                 :class="claseEstado(producto.estado)"
                                 class="px-3 py-1 rounded-full text-xs
@@ -736,7 +739,7 @@ onMounted(cargarDatos);
 
             <div
                 v-if="modalAbierto"
-                class="fixed inset-0 z-50 bg-black/40
+                class="yoly-layer fixed inset-0 z-50 bg-black/40
                        flex items-center justify-center p-4"
             >
                 <div class="bg-white rounded-2xl w-full max-w-2xl
@@ -993,7 +996,7 @@ onMounted(cargarDatos);
             <!-- MODAL ELIMINAR -->
             <div
                 v-if="modalEliminar"
-                class="fixed inset-0 z-50 bg-black/40
+                class="yoly-layer fixed inset-0 z-50 bg-black/40
                        flex items-center justify-center p-4"
             >
                 <div class="bg-white rounded-2xl w-full
@@ -1049,7 +1052,7 @@ onMounted(cargarDatos);
                 </div>
             </div>
             <!-- MODAL GESTIÓN DE IMÁGENES -->
-            <div v-if="modalImagenes" class="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+            <div v-if="modalImagenes" class="yoly-layer fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
                 <section role="dialog" aria-modal="true" aria-labelledby="titulo-imagenes"
                     class="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-xl">
                     <header class="flex justify-between items-start p-6 border-b border-pink-100">
@@ -1102,3 +1105,74 @@ onMounted(cargarDatos);
         </Teleport>
     </div>
 </template>
+
+<style scoped>
+
+.yoly-page {width:100%;max-width:96rem;margin:auto;min-height:100vh;padding:clamp(1rem,3vw,2.6rem);background:#fff6fa;color:#502338}
+.yoly-page :is(h1,h2),.yoly-layer :is(h2,h3){font-family:Georgia,serif;color:#542038;line-height:1.15;font-weight:700}
+.yoly-page h1,.yoly-page h2.text-2xl {font-size:clamp(1.9rem,4vw,2.9rem)}
+.yoly-page h2,.yoly-layer :is(h2,h3.text-xl){font-size:clamp(1.3rem,2.5vw,1.7rem)}
+:is(.yoly-page,.yoly-layer) .text-gray-500{color:#76596a}
+.yoly-page .bg-white.rounded-2xl{border:1px solid #edd4df;border-radius:1.2rem;box-shadow:0 4px 14px #72163d08;min-width:0}
+.yoly-page :is(a,button):is(.text-pink-600,.text-pink-700){color:#941047;font-weight:600}
+:is(.yoly-page,.yoly-layer) button:is(.bg-pink-500,.bg-pink-600){background:#99134d;color:white;font-weight:650;border-radius:.85rem}
+:is(.yoly-page,.yoly-layer) button:is(.bg-pink-500,.bg-pink-600):enabled:hover{background:#79103f}
+:is(.yoly-page,.yoly-layer) :focus-visible{outline:2px solid #ac2161;outline-offset:2px}
+
+.yoly-page .yoly-stats>.bg-white{background:#fbe2ed;padding:1.15rem;color:#84214a}
+.yoly-page .yoly-stats>:nth-child(2){background:#def5eb;color:#116345;border-color:#c5e6da}
+.yoly-page .yoly-stats>:nth-child(3){background:#efe8fd;color:#65369d;border-color:#e0d4f6}
+.yoly-page .yoly-stats>.border-red-100{background:#ffe6e5;color:#ac2739;border-color:#f7cece}
+.yoly-page .yoly-stats>:nth-child(4){background:#efe8fd;color:#634488}
+.yoly-stats :is(p,svg){color:inherit}
+@media(max-width:639px){
+.yoly-page .yoly-stats{gap:.65rem}
+.yoly-page .yoly-stats>.bg-white{padding:.9rem}
+.yoly-stats:not(.grid-cols-2)>div{display:flex;align-items:center;gap:.7rem}
+.yoly-stats:not(.grid-cols-2)>div>*{margin:0}
+.yoly-stats:not(.grid-cols-2)>div>.text-3xl{order:3;margin-left:auto;font-size:1.5rem}
+}
+
+.yoly-page .bg-white.p-4{background:#fcebf3}
+:is(.yoly-page,.yoly-layer) :is(input:not([type=checkbox]):not([type=file]),textarea,select){background:white;border:1px solid #dfbfce;color:#512136;border-radius:.85rem;min-width:0;max-width:100%}
+.yoly-page .overflow-x-auto{max-width:100%;overscroll-behavior-x:contain}
+.yoly-page table{width:100%;min-width:44rem;color:#492639}
+.yoly-page thead tr,.yoly-page thead th{background:#f1e9fc;color:#582444}
+.yoly-page tbody tr:nth-child(even){background:#fff8fb}
+.yoly-page tbody tr:hover{background:#fcebf3}
+.yoly-page td:last-child button{min-width:2.5rem;min-height:2.5rem;display:inline-grid;place-items:center;border-radius:.8rem}
+.yoly-layer{background:#34132b69;backdrop-filter:blur(3px)}
+.yoly-layer>.bg-white{background:#fff7fb;color:#502338;border:1px solid #efd4e1;border-radius:1.3rem;max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;scrollbar-color:#dca6bf transparent;overflow-wrap:anywhere}
+.yoly-layer>.bg-white>.border-b:first-child{position:sticky;top:0;z-index:2;background:#fbe7f1;border-color:#eac8da}
+.yoly-layer label{color:#552238}
+.yoly-layer input[type=checkbox]{accent-color:#99134d}
+@media(max-width:639px){
+.yoly-layer{padding:.65rem}
+.yoly-layer :is(.p-6,.p-5){padding:1rem}
+.yoly-layer .justify-end.gap-3{flex-wrap:wrap}
+.yoly-page :is(th,td){padding:.8rem}
+}
+
+.yoly-layer .border-dashed{background:#f3ecff;border-color:#d8b5db}
+.yoly-layer input[type=file]{max-width:100%;color:#642346}
+.yoly-layer input::file-selector-button{background:#fbdcea;color:#881342;border-radius:.75rem;padding:.7rem;cursor:pointer;font-weight:600}
+.yoly-layer article{background:white}
+
+.yoly-page a.volver-panel.text-pink-600{min-height:44px;text-decoration:none;transition:color .15s ease}
+.yoly-page a.volver-panel.text-pink-600:hover{color:#c31964;text-decoration:none}
+.yoly-page a.volver-panel.text-pink-600:active{color:#641034}
+@media(max-width:1023px){
+.yoly-page table,.yoly-page tbody{display:block;min-width:0;width:100%;white-space:normal}
+.yoly-page thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.yoly-page tbody{background:#fcebf3;padding:.65rem}
+.yoly-page table tbody tr{display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem;background:white;padding:1rem;border-radius:1rem;border:1px solid #ebcedc}
+.yoly-page tbody tr+tr{margin-top:.8rem}
+.yoly-page tbody td{padding:0;overflow-wrap:anywhere;min-width:0}
+.yoly-page td:first-child:not([colspan]){font-size:1.1rem;font-weight:700;color:#542038;border-bottom:1px solid #f6e2eb;padding-bottom:.75rem}
+.yoly-page td:first-child .w-14{flex-shrink:0}
+.yoly-page td:first-child span.font-medium{font-weight:700;color:#542038}
+.yoly-page td[data-label]::before{content:attr(data-label);display:inline-block;font-weight:500;color:#78596a;margin-right:.65rem;font-size:.855rem}
+.yoly-page td:last-child:not([colspan])>div{justify-content:flex-end;border-top:1px solid #f6e2eb;padding-top:.65rem;flex-wrap:wrap}
+.yoly-page tbody td:last-child button{min-width:44px;min-height:44px}
+}
+</style>

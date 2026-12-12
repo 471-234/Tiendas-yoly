@@ -13,6 +13,9 @@ use App\Http\Controllers\Api\CuotaController;
 use App\Http\Controllers\Api\PagoController;
 use App\Http\Controllers\Api\AceptacionTerminoController;
 use App\Http\Controllers\Api\ConfiguracionTiendaController;
+use App\Http\Controllers\Api\DatosNegocioController;
+use App\Http\Controllers\Api\CarritoClienteController;
+use App\Http\Controllers\Api\PerfilAdminController;
 
 Route::get('/user', function (Request $request) {
     return $request->user();
@@ -67,13 +70,41 @@ Route::get('/redes-sociales', [
     ConfiguracionTiendaController::class, 'publicas'
 ]);
 
+// INFORMACIÓN PÚBLICA DEL NEGOCIO
+Route::get('/negocio', [
+    DatosNegocioController::class, 'publico'
+]);
+
+Route::get('/negocio/logo', [
+    DatosNegocioController::class, 'logo'
+]);
 
 // RUTAS PARA USUARIOS AUTENTICADOS
 
 Route::middleware('auth:sanctum')->group(function () {
 
+    Route::post('/pedidos/{id}/plan-cuotas', [CuotaController::class, 'crearPlan'])->whereNumber('id');
+
+
+   // CARRITO PERSISTENTE DEL CLIENTE
+
+    Route::get('/carrito', [
+        CarritoClienteController::class, 'ver'
+    ]);
+
+    Route::put('/carrito', [
+        CarritoClienteController::class, 'guardar'
+    ]);
+
+    Route::post('/carrito/confirmar', [
+        CarritoClienteController::class, 'confirmar'
+    ]);
+
     // PEDIDOS
     Route::get('/pedidos', [PedidoController::class, 'index']);
+
+    // CUENTAS BANCARIAS PARA CLIENTES
+    Route::get('/negocio/cuentas', [ DatosNegocioController::class, 'cuentas']);
 
     Route::get('/pedidos/{id}', [
         PedidoController::class, 'show'
@@ -144,12 +175,28 @@ Route::middleware('auth:sanctum')->group(function () {
         ClienteController::class, 'actualizarMiPerfil'
     ]);
 
+        // CAMBIAR CONTRASEÑA DEL CLIENTE
+    Route::put('/mi-perfil/clave',
+        \App\Http\Controllers\Api\CambiarClaveController::class
+    )->middleware('throttle:5,1');
+
 });
 
 
 // RUTAS EXCLUSIVAS PARA ADMINISTRADORES
 
 Route::middleware(['auth:sanctum', 'admin'])->group(function () {
+
+
+    Route::post('/pedidos/{id}/recordatorio-pago', [CuotaController::class, 'recordar'])->whereNumber('id');
+
+
+    // PERFIL DE LA ADMINISTRADORA
+Route::middleware(['auth:sanctum', 'admin', 'throttle:10,1'])
+    ->put('/admin/mi-perfil', [
+        PerfilAdminController::class,
+        'actualizar'
+    ]);
 
     // CATEGORIAS
     Route::post('/categorias', [CategoriaController::class, 'store']);
@@ -249,5 +296,15 @@ Route::middleware(['auth:sanctum', 'admin'])->group(function () {
     Route::delete('/admin/redes-sociales/{id}', [
         ConfiguracionTiendaController::class, 'destroy'
     ])->whereNumber('id');
+
+
+        // CONFIGURACIÓN DEL NEGOCIO
+    Route::get('/admin/negocio', [
+        DatosNegocioController::class, 'ver'
+    ]);
+
+    Route::put('/admin/negocio', [
+        DatosNegocioController::class, 'guardar'
+    ]);
 
 });

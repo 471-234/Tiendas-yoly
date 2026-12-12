@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\Producto;
 use Illuminate\Validation\Rule;
+use Illuminate\Support\Facades\DB;
 
 class ProductoController extends Controller
 {
@@ -59,37 +60,47 @@ class ProductoController extends Controller
     // Actualizar un producto
     public function update(Request $request, $id)
     {
-        $producto = Producto::find($id);
+        return DB::transaction(function () use ($request, $id) {
+            $producto = Producto::lockForUpdate()->find($id);
 
-        if (!$producto) {
+            if (!$producto) {
+                return response()->json([
+                    'mensaje' => 'Producto no encontrado'
+                ], 404);
+            }
+
+            $datos = $request->validate([
+                'categoria_id' => 'sometimes|exists:categorias,id',
+                'nombre' => 'sometimes|string',
+                'descripcion' => 'nullable|string',
+                'precio' => 'sometimes|numeric|min:0',
+                'cantidad_original' => 'sometimes|integer|min:0',
+                'cantidad' => 'sometimes|integer|min:0',
+                'condicion' => ['sometimes', Rule::in(['nuevo', 'segunda_mano'])],
+                'estado' => ['sometimes', Rule::in(['disponible', 'agotado', 'inactivo'])],
+            ]);
+
+            if (isset($datos['cantidad_original']) && (int) $datos['cantidad_original'] !== $producto->cantidad) {
+                return response()->json([
+                    'mensaje' => 'Las existencias cambiaron. Actualizá la página y volvé a editar el producto.'
+                ], 409);
+            }
+            unset($datos['cantidad_original']);
+            $cantidad = (int) ($datos['cantidad'] ?? $producto->cantidad);
+            $estado = $datos['estado'] ?? $producto->estado;
+            if ($estado !== 'inactivo' && $cantidad === 0) {
+                $datos['estado'] = 'agotado';
+            } elseif ($cantidad > 0 && $producto->cantidad === 0 && $producto->estado === 'agotado' && $estado === 'agotado') {
+                $datos['estado'] = 'disponible';
+            }
+
+            $producto->update($datos);
+
             return response()->json([
-                'mensaje' => 'Producto no encontrado'
-            ], 404);
-        }
-
-        $datos = $request->validate([
-            'categoria_id' => 'sometimes|exists:categorias,id',
-            'nombre' => 'sometimes|string',
-            'descripcion' => 'nullable|string',
-            'precio' => 'sometimes|numeric|min:0',
-            'cantidad' => 'sometimes|integer|min:0',
-            'condicion' => ['sometimes', Rule::in(['nuevo', 'segunda_mano'])],
-            'estado' => ['sometimes', Rule::in(['disponible', 'agotado', 'inactivo'])],
-        ]);
-
-        if (isset($datos['cantidad']) && $datos['cantidad'] == 0) {
-            $datos['estado'] = 'agotado';
-        } elseif (isset($datos['cantidad']) && $datos['cantidad'] > 0
-            && ($producto->estado === 'agotado')) {
-            $datos['estado'] = 'disponible';
-        }
-
-        $producto->update($datos);
-
-        return response()->json([
-            'mensaje' => 'Producto actualizado correctamente',
-            'producto' => $producto
-        ], 200);
+                'mensaje' => 'Producto actualizado correctamente',
+                'producto' => $producto
+            ], 200);
+        });
     }
 
     // Eliminar un producto

@@ -19,7 +19,7 @@ function cambiarMes(n){mes.value=new Date(mes.value.getFullYear(),mes.value.getM
 onMounted(cargarCalendario);
 </script>
 <template>
-<main class="min-h-screen bg-[#FFF8FC] p-4 sm:p-8"><div class="max-w-6xl mx-auto space-y-6">
+<main class="yoly-page min-h-screen bg-[#FFF8FC] p-4 sm:p-8"><div class="max-w-6xl mx-auto space-y-6">
 <RouterLink to="/agenda" class="inline-flex items-center gap-2 text-pink-600"><ArrowLeft :size="20"/> Volver a agenda</RouterLink>
 <header><h1 class="text-3xl font-bold text-gray-800">Calendario de pedidos</h1><p class="text-gray-500">Entregas previstas y vencimientos de cuotas</p></header>
 <section class="bg-white border border-pink-100 rounded-2xl p-3 sm:p-6">
@@ -30,3 +30,57 @@ onMounted(cargarCalendario);
 <section v-if="!cargando&&!error" class="bg-white rounded-2xl border border-pink-100 p-5"><div class="flex flex-wrap justify-between gap-2 mb-4"><h2 class="font-semibold text-lg">{{ seleccionado ? 'Eventos del '+seleccionado.split('-').reverse().join('/') : 'Eventos del mes' }}</h2><button v-if="seleccionado" @click="seleccionado=''" class="text-pink-600 text-sm">Ver todo el mes</button></div><p v-if="!visibles.length" class="text-gray-500">No hay eventos programados.</p><div v-for="e in visibles" :key="e.id" class="border-t border-pink-50 py-4 flex flex-wrap justify-between gap-2"><div><p class="font-semibold">{{ e.texto }}</p><p class="text-sm text-gray-500">{{ e.cliente?.nombre }} {{ e.cliente?.apellido }} · {{ e.fecha.split('-').reverse().join('/') }}</p></div><div class="text-right"><span :class="e.tipo==='Entrega'?'text-pink-700':'text-purple-700'">{{ e.tipo }}</span><p v-if="e.tipo==='Cuota'" class="text-sm">{{ moneda(e.monto) }}</p></div></div></section>
 </div></main>
 </template>
+
+<style scoped>
+
+.yoly-page {width:100%;max-width:96rem;margin:auto;min-height:100vh;padding:clamp(1rem,3vw,2.6rem);background:#fff6fa;color:#502338}
+.yoly-page :is(h1,h2),.yoly-layer :is(h2,h3){font-family:Georgia,serif;color:#542038;line-height:1.15;font-weight:700}
+.yoly-page h1,.yoly-page h2.text-2xl {font-size:clamp(1.9rem,4vw,2.9rem)}
+.yoly-page h2,.yoly-layer :is(h2,h3.text-xl){font-size:clamp(1.3rem,2.5vw,1.7rem)}
+:is(.yoly-page,.yoly-layer) .text-gray-500{color:#76596a}
+.yoly-page .bg-white.rounded-2xl{border:1px solid #edd4df;border-radius:1.2rem;box-shadow:0 4px 14px #72163d08;min-width:0}
+.yoly-page :is(a,button):is(.text-pink-600,.text-pink-700){color:#941047;font-weight:600}
+:is(.yoly-page,.yoly-layer) button:is(.bg-pink-500,.bg-pink-600){background:#99134d;color:white;font-weight:650;border-radius:.85rem}
+:is(.yoly-page,.yoly-layer) button:is(.bg-pink-500,.bg-pink-600):enabled:hover{background:#79103f}
+:is(.yoly-page,.yoly-layer) :focus-visible{outline:2px solid #ac2161;outline-offset:2px}
+
+.grid-cols-7>div.text-center{color:#672447;font-weight:700;background:#fce8f1;border-radius:.55rem}
+.grid-cols-7 button{display:flex;flex-direction:column;align-items:stretch;min-width:0;border-color:#edd9e3;border-radius:.8rem}
+.grid-cols-7 button:hover{background:#fff2f8}
+.grid-cols-7 button[aria-pressed=true]{background:#fce4f0;border-color:#99134d;box-shadow:inset 0 0 0 1px #99134d}
+.grid-cols-7 button span.font-bold{background:#99134d;color:white;border-radius:50%;width:1.7rem;text-align:center;line-height:1.7rem}
+.grid-cols-7 button div{padding:.15rem .3rem;font-weight:600}
+@media(max-width:639px){
+.yoly-page section.p-3{padding:.45rem}
+.grid-cols-7 button{align-items:center;border-radius:.5rem;font-size:.875rem;padding:.2rem 0}
+.grid-cols-7 button div{font-size:0;line-height:0;width:.48rem;height:.48rem;border-radius:50%;padding:0;background:#b6155c}
+.grid-cols-7 button div.text-purple-700{background:#7935b6}
+}
+
+.yoly-page a.inline-flex.text-pink-600{min-height:44px;text-decoration:none;transition:color .15s ease}
+.yoly-page a.inline-flex.text-pink-600:hover{color:#c31964;text-decoration:none}
+.yoly-page a.inline-flex.text-pink-600:active{color:#641034;text-decoration:none}
+.yoly-page section>.border-t{overflow-wrap:anywhere;align-items:center}
+@media(max-width:639px){
+.yoly-page section.p-5{padding:.9rem}
+.yoly-page section>.border-t{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;background:#fff6fa;border:1px solid #f5deea;padding:.85rem;border-radius:1rem;margin-top:.65rem}
+.yoly-page section>.border-t>div:first-child{min-width:0}
+.yoly-page section>.border-t p+p{margin-top:.3rem}
+}
+
+.yoly-page h2.capitalize{text-transform:none;text-align:center}
+.yoly-page h2.capitalize::first-letter{text-transform:uppercase}
+.yoly-page section.p-3 .mb-5 button{min-width:44px;min-height:44px;display:grid;place-items:center}
+.yoly-page .text-right span{display:inline-block;padding:.2rem .65rem;border-radius:2rem;font-weight:600;font-size:.85rem}
+.yoly-page .text-right span.text-pink-700{background:#fce2ee}
+.yoly-page .text-right span.text-purple-700{background:#efe5fc}
+@media(max-width:639px){
+.yoly-page h2.capitalize{font-size:clamp(1rem,4.6vw,1.25rem)}
+.yoly-page .grid-cols-7{gap:3px}
+.yoly-page .grid-cols-7 button{min-height:3.75rem}
+.yoly-page .grid-cols-7 button span.font-bold{max-width:100%}
+.yoly-page section .text-right{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.yoly-page section .text-right p{font-weight:700}
+.yoly-page section.p-5 button{min-height:44px;background:#fce2ee;border-radius:.8rem;padding:0 .75rem}
+}
+</style>

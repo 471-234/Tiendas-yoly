@@ -15,6 +15,7 @@ import Calendario from '../views/Calendario.vue';
 import Perfil from '../views/Perfil.vue';
 import MisPedidos from '../views/MisPedidos.vue';
 import RedesSociales from '../views/RedesSociales.vue';
+import PerfilAdmin from '../views/PerfilAdmin.vue';
 
 
 
@@ -152,6 +153,16 @@ const routes = [
             requiereAuth: true,
             requiereAdmin: true
         }
+    },
+
+    {
+        path: '/perfil-admin',
+        name: 'perfil-admin',
+        component: PerfilAdmin,
+        meta: {
+            requiereAuth: true,
+            requiereAdmin: true,
+        },
     },
 
 

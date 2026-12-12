@@ -1,5 +1,22 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import {ref as refNegocio,onMounted as montarNegocio} from 'vue'
+import apiNegocio from '../Services/auth.js'
+const negocio=refNegocio({nombre:'Tienda Yoly',eslogan:'Moda y mucho más',logo:'/imagenes/logo-yoly.png'})
+montarNegocio(async()=>{
+ try{negocio.value=(await apiNegocio.get('/negocio')).data}catch{ /* Conservar identidad original si no hay conexión */ }
+})
+
+import ReciboPago from './ReciboPago.vue'
+function fechaLocalPedido(valor) {
+    if (!valor || !/Z$|[+-]\d\d:\d\d$/.test(valor)) return fecha(valor)
+    const instante = new Date(valor)
+    if (Number.isNaN(instante.getTime())) return fecha(valor)
+    const local = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Tegucigalpa'}).format(instante)
+    return local.split('-').reverse().join('/')
+}
+
+import PlanCuotas from './PlanCuotas.vue';
+import { ref, computed, onMounted, nextTick } from 'vue';
 import { registrarPago } from '../Services/pagos.js';
 import { RouterLink } from 'vue-router';
 import { usarDescargaComprobante } from '../Services/comprobantes.js';
@@ -300,7 +317,27 @@ function cerrarModal() {
 }
 
 // CARGAR AL INGRESAR A LA PÁGINA
-onMounted(cargarPedidos);
+import { useRoute as rutaAvisos } from 'vue-router'
+import { nextTick as tickAviso } from 'vue'
+const destinoAviso = rutaAvisos()
+onMounted(async () => {
+    await cargarPedidos()
+    const id = destinoAviso.query.aviso
+    if (!id) return
+    const pedido = pedidos.value.find(p => String(p.id) === id)
+    if (!pedido) return
+    await verPedido(pedido)
+    const pago = destinoAviso.query.pago
+    if (pago !== 'seccion' && (!pago || !/^\d+$/.test(pago))) return
+    await tickAviso()
+    const fila = document.getElementById('abono-aviso-' + pago)
+    const objetivo = fila || document.getElementById('pagos-aviso')
+    if (objetivo) {
+        objetivo.scrollIntoView({block:'center', inline:'nearest'})
+        objetivo.focus({preventScroll:true})
+        objetivo.animate?.([{backgroundColor:'#f7cce2'}, {backgroundColor:'transparent'}], 2400)
+    }
+});
 
 // TÉRMINOS Y CONDICIONES DEL ANTICIPO 
 const modalTerminos = ref(false);
@@ -358,6 +395,13 @@ async function responderCotizacion(aceptar) {
     }
 }
 // VERIFICAR TÉRMINOS ANTES DE REGISTRAR UN PAGO
+const formularioNuevo = ref(null);
+async function reintentarPago() {
+    if (!formularioPagoAbierto.value) await abrirFormularioPago();
+    await nextTick();
+    formularioNuevo.value?.scrollIntoView({block: 'center'});
+}
+
 async function abrirFormularioPago() {
 
     if (
@@ -418,6 +462,17 @@ async function abrirFormularioPago() {
 }
 
 // MOSTRAR FORMULARIO DE TRANSFERENCIA
+const cuentasBanco=refNegocio(null)
+const falloBanco=refNegocio(false)
+let consultaBanco=0
+async function consultarBancos(){
+ const id=++consultaBanco
+ cuentasBanco.value=null;falloBanco.value=false
+ try{
+  const r=await apiNegocio.get('/negocio/cuentas')
+  if(id===consultaBanco)cuentasBanco.value=r.data
+ }catch{if(id===consultaBanco)falloBanco.value=true}
+}
 function mostrarFormularioPago() {
 
     if (!puedeRegistrarPago.value) return;
@@ -434,6 +489,7 @@ function mostrarFormularioPago() {
         comprobante_archivo: null
     };
 
+    consultarBancos()
     formularioPagoAbierto.value = true;
 }
 
@@ -491,7 +547,57 @@ async function confirmarTerminosAnticipo() {
 
     }
 }
-function seleccionarComprobante(e) { formularioPago.value.comprobante_archivo = e.target.files?.[0] || null; }
+import { watch as observarPago, onBeforeUnmount as alSalirPago } from 'vue'
+import {Landmark as BancoIcono, Copy as CopiarIcono, UploadCloud as SubirIcono, FileText as DocumentoIcono} from 'lucide-vue-next'
+const entradaPago=ref(null), vistaPago=ref(''), esPdfPago=ref(false), avisoArchivo=ref('')
+const copiaPago=ref(null)
+let tiempoCopia
+async function copiarCuenta(c,i){
+ const numero=String(c.numero).trim()
+ let ok=false
+ try{await navigator.clipboard.writeText(numero);ok=true}catch{
+  const el=formularioNuevo.value?.querySelector('[data-numero="'+i+'"]')
+  if(el){
+   const rango=document.createRange()
+   rango.selectNodeContents(el)
+   const seleccion=window.getSelection()
+   seleccion?.removeAllRanges()
+   seleccion?.addRange(rango)
+  }
+ }
+ clearTimeout(tiempoCopia)
+ copiaPago.value={i,ok}
+ tiempoCopia=setTimeout(()=>copiaPago.value=null,ok?2400:7000)
+}
+function liberarPago(){
+ if(vistaPago.value)URL.revokeObjectURL(vistaPago.value)
+ vistaPago.value=''
+ avisoArchivo.value=''
+}
+function quitarArchivo(){
+ liberarPago()
+ formularioPago.value.comprobante_archivo=null
+ if(entradaPago.value)entradaPago.value.value=''
+}
+function seleccionarComprobante(e){
+ const f=e.target.files?.[0]
+ if(!f){quitarArchivo();return}
+ liberarPago()
+ errorPago.value=''
+ const tipo={pdf:'application/pdf',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png'}[f.name.split('.').pop().toLowerCase()]
+ if(!/\.(jpe?g|png|pdf)$/i.test(f.name)||!f.size||f.size>5242880||(f.type&&f.type!==tipo)){
+  quitarArchivo()
+  avisoArchivo.value='Elegí una imagen JPG o PNG, o un PDF de hasta 5 MB.'
+  return
+ }
+ formularioPago.value.comprobante_archivo=f
+ esPdfPago.value=tipo==='application/pdf'
+ vistaPago.value=URL.createObjectURL(new Blob([f],{type:tipo}))
+}
+observarPago(formularioNuevo,el=>{
+ if(!el){quitarArchivo();copiaPago.value=null;clearTimeout(tiempoCopia)}
+})
+alSalirPago(()=>{liberarPago();clearTimeout(tiempoCopia)})
 function errorOperacionPago(e) { return Object.values(e.response?.data?.errors || {}).flat().join(' ') || e.response?.data?.message || 'No se pudo completar la operación. Actualizá el pedido antes de reintentar.'; }
 async function guardarPago(confirmado = false) {
     if (procesandoPago.value || !puedeRegistrarPago.value) return;
@@ -574,6 +680,10 @@ const motivoBloqueoCancelacion = computed(() => {
 
     if (estadosBloqueados.includes(pedido.estado)) {
         return 'No podés cancelar un pedido que ya está en proceso.';
+    }
+
+    if (pedido.tipo_pedido === 'normal') {
+        return 'Para cancelar este pedido, comunicate con la administradora e indicá tu código de seguimiento.';
     }
 
     return '';
@@ -704,7 +814,7 @@ async function confirmarCancelacionPedido() {
                 </RouterLink>
 
                 <span class="font-bold text-xl text-pink-600">
-                    Tienda Yoly
+                    {{negocio.nombre}}
                 </span>
 
             </div>
@@ -746,7 +856,7 @@ async function confirmarCancelacionPedido() {
             </div>
 
             <!-- TARJETAS DE RESUMEN -->
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+            <div class="resumen-yoly grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
 
                 <div class="bg-white rounded-2xl p-5
                             border border-pink-100 shadow-sm">
@@ -913,7 +1023,7 @@ async function confirmarCancelacionPedido() {
                                 class="text-pink-500"
                             />
                             Fecha del pedido:
-                            {{ fecha(pedido.fecha_pedido) }}
+                            {{ fechaLocalPedido(pedido.fecha_pedido) }}
                         </p>
 
                         <p>
@@ -1060,7 +1170,7 @@ async function confirmarCancelacionPedido() {
 
                                     <p>
                                         <strong>Fecha:</strong>
-                                        {{ fecha(
+                                        {{ fechaLocalPedido(
                                             pedidoSeleccionado.fecha_pedido
                                         ) }}
                                     </p>
@@ -1324,7 +1434,8 @@ async function confirmarCancelacionPedido() {
                                 una nueva solicitud de pago.
                             </p>
 
-                            <!-- CUOTAS -->
+                            <PlanCuotas v-if="finanzas && pedidoSeleccionado" :key="pedidoSeleccionado.id" :pedido="pedidoSeleccionado" :finanzas="finanzas" @actualizar="verPedido" />
+<!-- CUOTAS -->
                             <h3 class="font-bold text-gray-800 mb-3">
                                 Cuotas del pedido
                             </h3>
@@ -1413,21 +1524,58 @@ async function confirmarCancelacionPedido() {
         : '+ Registrar pago' }}
 
 </button>
-    <form v-if="formularioPagoAbierto && puedeRegistrarPago" @submit.prevent="guardarPago" class="space-y-3">
+    <form ref="formularioNuevo" v-if="formularioPagoAbierto && puedeRegistrarPago" @submit.prevent="guardarPago" class="abono-yoly space-y-3">
+        <div class="bancos-yoly">
+          <h4><BancoIcono :size="21"/> Cuentas para transferencia</h4>
+          <p v-if="falloBanco" role="alert">No pudimos consultar las cuentas. <button type="button" @click="consultarBancos" class="underline">Reintentar</button></p>
+          <p v-else-if="!cuentasBanco">Consultando cuentas…</p>
+          <p v-else-if="!cuentasBanco.length">Consultá los datos de transferencia con la tienda.</p>
+          <template v-else>
+           <article v-for="(c,i) in cuentasBanco" :key="i">
+            <div><strong>{{c.banco}}</strong> · {{c.tipo}}</div>
+            <p>Titular · {{c.titular}}</p>
+            <div class="numero-yoly">
+             <b :data-numero="i">{{c.numero}}</b>
+             <button type="button" @click="copiarCuenta(c,i)" :aria-label="'Copiar número de cuenta de '+c.banco">
+              <CopiarIcono :size="16"/>{{copiaPago?.i===i && copiaPago.ok?'Copiado':'Copiar número'}}
+             </button>
+            </div>
+            <span role="status" v-if="copiaPago?.i===i">{{copiaPago.ok?'Número copiado.':'Seleccioná el número y usá la opción Copiar del dispositivo.'}}</span>
+           </article>
+           <small>Verificá el titular antes de transferir.</small>
+          </template>
+        </div>
         <fieldset :disabled="procesandoPago " class="grid sm:grid-cols-2 gap-3">
-            <label class="text-sm">Cuota (opcional)<select v-model="formularioPago.cuota_id" class="block w-full border rounded-lg p-2"><option value="">Pago general del pedido</option><option v-for="c in cuotasDisponibles" :key="c.id" :value="c.id">Cuota {{ c.numero_cuota }} — {{ moneda(c.disponible) }}</option></select></label>
+            <label v-if="!finanzas?.plan_cliente && finanzas?.cuotas?.length" class="text-sm">Cuota (opcional)<select v-model="formularioPago.cuota_id" class="block w-full border rounded-lg p-2"><option value="">Pago general del pedido</option><option v-for="c in cuotasDisponibles" :key="c.id" :value="c.id">Cuota {{ c.numero_cuota }} — {{ moneda(c.disponible) }}</option></select></label>
             <label class="text-sm">Monto (L)<input v-model="formularioPago.monto" type="number" min="0.01" :max="limitePago" step="0.01" required class="block w-full border rounded-lg p-2"/><span class="text-xs text-gray-500">Máximo: {{ moneda(limitePago) }}</span></label>
             <label class="text-sm">Método de pago<input type="text" value="Transferencia bancaria" readonly class="block w-full border rounded-lg p-2 bg-gray-50 text-gray-700"/></label>
             <label class="text-sm">Fecha de pago<input v-model="formularioPago.fecha_pago" type="date" :max="hoyPago()" required class="block w-full border rounded-lg p-2"/></label>
             <label class="text-sm sm:col-span-2">Referencia (opcional)<input v-model="formularioPago.referencia" maxlength="255" class="block w-full border rounded-lg p-2"/></label>
-            <label class="text-sm sm:col-span-2">Comprobante (obligatorio)<input type="file" accept=".jpg,.jpeg,.png,.pdf" required @change="seleccionarComprobante" class="block w-full border rounded-lg p-2"/><span class="text-xs text-gray-500">JPG, PNG o PDF · Máximo 5 MB</span></label>
+            <div class="adjunto-yoly">
+              <strong>Comprobante de pago (obligatorio)</strong>
+              <label class="elegir-yoly">
+               <input ref="entradaPago" type="file" accept=".jpg,.jpeg,.png,.pdf" required @change="seleccionarComprobante"/>
+               <SubirIcono :size="22"/>{{vistaPago?'Cambiar comprobante':'Elegir comprobante'}}
+              </label>
+              <small>JPG, PNG o PDF · Máximo 5 MB</small>
+              <p v-if="avisoArchivo" role="alert">{{avisoArchivo}}</p>
+              <div v-if="vistaPago" class="previa-yoly">
+                <p>{{formularioPago.comprobante_archivo?.name}}</p>
+                <img v-if="!esPdfPago" :src="vistaPago" alt="Vista previa del comprobante" @error="quitarArchivo();avisoArchivo='No se pudo leer la imagen. Elegí otra.'"/>
+                <template v-else>
+                 <a :href="vistaPago" target="_blank" rel="noopener noreferrer"><DocumentoIcono :size="18"/>Abrir PDF en otra pestaña</a>
+                 <iframe :src="vistaPago" title="Vista previa del comprobante PDF"></iframe>
+                </template>
+                <button type="button" @click="quitarArchivo">Quitar archivo</button>
+              </div>
+            </div>
         </fieldset>
         <p class="text-xs text-gray-500">El pago quedará pendiente de verificación.</p>
         <div class="flex flex-wrap gap-2"><button type="submit" :disabled="procesandoPago " class="bg-pink-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">{{ procesandoPago ? 'Guardando...' : 'Registrar pago' }}</button><button type="button" :disabled="procesandoPago" @click="formularioPagoAbierto = false" class="border rounded-xl px-4 py-2">Cancelar</button></div>
     </form>
 </section>
 <!-- PAGOS -->
-                            <h3 class="font-bold text-gray-800 mb-3">
+                            <h3 tabindex="-1" id="pagos-aviso" class="font-bold text-gray-800 mb-3">
                                 Historial de pagos
                             </h3>
 
@@ -1454,7 +1602,7 @@ async function confirmarCancelacionPedido() {
 
                                     <tbody>
                                         <tr
-                                            v-for="pago in pagosPedido"
+                                            v-for="pago in pagosPedido" tabindex="-1" :id="'abono-aviso-' + pago.id" 
                                             :key="pago.id"
                                             class="border-b border-gray-100"
                                         >
@@ -1482,8 +1630,15 @@ async function confirmarCancelacionPedido() {
                                                 }"
                                             >
                                                 {{ pago.estado?.replaceAll('_', ' ') }}
+                                                <div v-if="pago.estado === 'rechazado'" class="motivo-yoly">
+                                                    <strong>Motivo:</strong> {{ pago.motivo_rechazo || 'Sin motivo registrado.' }}
+                                                    <button v-if="puedeRegistrarPago" type="button" @click="reintentarPago"
+                                                        :disabled="procesandoPago || consultandoTerminos || procesandoTerminos">
+                                                        Registrar otro pago
+                                                    </button>
+                                                </div>
                                             </td>
-                                            <td class="p-3"><button v-if="pago.comprobante" type="button" @click="descargarComprobante(pago)" :disabled="descargando !== null" class="inline-flex items-center gap-1 text-pink-600 hover:text-pink-800 disabled:opacity-50 whitespace-nowrap"><LoaderCircle v-if="descargando === pago.id" :size="16" class="animate-spin"/><Download v-else :size="16"/> {{ descargando === pago.id ? 'Descargando...' : 'Descargar' }}</button><span v-else class="text-gray-500 text-xs">Sin comprobante</span></td>
+                                            <td class="p-3"><button v-if="pago.comprobante" type="button" @click="descargarComprobante(pago)" :disabled="descargando !== null" class="inline-flex items-center gap-1 text-pink-600 hover:text-pink-800 disabled:opacity-50 whitespace-nowrap"><LoaderCircle v-if="descargando === pago.id" :size="16" class="animate-spin"/><Download v-else :size="16"/> {{ descargando === pago.id ? 'Descargando...' : 'Descargar transferencia' }}</button><span v-else class="text-gray-500 text-xs">Sin archivo adjunto</span><ReciboPago v-if="pago.estado === 'confirmado'" :key="pago.id" :pago-id="pago.id" /></td>
 
                                         </tr>
                                     </tbody>
@@ -1822,10 +1977,7 @@ async function confirmarCancelacionPedido() {
 
             </label>
 
-            <!-- VERSIÓN DE LOS TÉRMINOS -->
-            <p class="text-xs text-gray-400">
-                Versión: {{ terminosAnticipo.version }}
-            </p>
+            
 
             <!-- MENSAJE DE ERROR -->
             <p
@@ -1876,3 +2028,43 @@ async function confirmarCancelacionPedido() {
 
     </div>
 </template>
+
+<style scoped>
+@import url('https://fonts.googleapis.com/css2?family=Bodoni+Moda:wght@600&display=swap');
+main h1, [role="dialog"] h2 {font-family:'Bodoni Moda',Georgia,serif;color:#65213e}
+.resumen-yoly > div {background:#fce3ef;border-color:#f4c7de}
+.resumen-yoly > div:nth-child(2) {background:#f2eaff;border-color:#e1ccf8}
+.resumen-yoly > div:nth-child(3) {background:#e3f7ed;border-color:#c4ecdb}
+.resumen-yoly .text-gray-500 {color:#62465a}
+[role="dialog"] {background:#fff8fc}
+.motivo-yoly {margin-top:6px;min-width:155px;max-width:300px;background:#fff0f3;border-radius:12px;padding:10px;color:#8f1d42;white-space:pre-wrap;overflow-wrap:anywhere;text-transform:none;text-align:left}
+.motivo-yoly button {display:block;margin-top:10px;color:#a71152;text-decoration:underline;font-weight:600;cursor:pointer}
+
+.abono-yoly{color:#502139;min-width:0;overflow-wrap:anywhere}
+.bancos-yoly{background:#f1e9fb;border:1px solid #e4d4f2;border-radius:18px;padding:16px}
+.bancos-yoly h4,.abono-yoly button,.elegir-yoly,.previa-yoly a{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600}
+.bancos-yoly h4{justify-content:flex-start;color:#622155;font-size:17px}
+.bancos-yoly article{margin:12px 0;padding:14px;background:#fff7fb;border-radius:14px}
+.bancos-yoly p,.abono-yoly small{color:#674959;font-size:14px}
+.numero-yoly{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:8px}
+.numero-yoly b{font-size:21px;letter-spacing:.03em;user-select:all;color:#90114a}
+.abono-yoly button{border:1px solid #e6bbd1;border-radius:13px;color:#8c1347;padding:10px 14px;background:#fce4f0;min-height:44px}
+.abono-yoly button[type=submit]{background:#98114c;color:white;border-color:#98114c}
+.abono-yoly fieldset{min-inline-size:0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.abono-yoly fieldset>*{min-width:0;font-weight:600}
+.abono-yoly fieldset input:not([type=file]),.abono-yoly select{width:100%;min-width:0;box-sizing:border-box;border:1px solid #ddb5c9;background:#fff6fa;border-radius:12px;padding:11px;margin-top:5px;font-size:16px;font-weight:400;color:#482035}
+.abono-yoly input:focus,.abono-yoly select:focus,.elegir-yoly:focus-within{outline:2px solid #9d1451;outline-offset:2px}
+.adjunto-yoly{grid-column:1/-1}
+.elegir-yoly{position:relative;border:1px dashed #b95182;border-radius:14px;background:#fbe6f0;padding:16px;margin:7px 0;color:#8c1247}
+.elegir-yoly input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.previa-yoly{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:12px;padding:12px;background:#f4ecfd;border-radius:14px;margin-top:10px}
+.previa-yoly img{max-width:100%;max-height:320px;object-fit:contain}
+.previa-yoly iframe{width:100%;height:300px;border:0}
+.previa-yoly a,.adjunto-yoly [role=alert]{color:#901144}
+@media(max-width:639px){
+.abono-yoly fieldset{grid-template-columns:minmax(0,1fr)}
+.abono-yoly button{width:100%}
+.bancos-yoly{padding:11px}
+.bancos-yoly article{padding:10px}
+}
+</style>

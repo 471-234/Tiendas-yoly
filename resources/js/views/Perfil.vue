@@ -1,343 +1,152 @@
-
 <script setup>
-import { ref, reactive, onMounted } from 'vue';
-import { useRouter } from 'vue-router';
-
-import {
-    ArrowLeft,
-    UserRound,
-    Save,
-    LoaderCircle,
-} from 'lucide-vue-next';
-
-import {
-    obtenerMiPerfil,
-    actualizarMiPerfil
-} from '../Services/clientes.js';
-
-import { obtenerUsuario } from '../Services/auth.js';
-
-const router = useRouter();
-
-const formulario = reactive({
-    nombre: '',
-    apellido: '',
-    telefono: '',
-    direccion: '',
-});
-
-const correo = ref('');
-const cargando = ref(true);
-const guardando = ref(false);
-const disponible = ref(false);
-const mensaje = ref('');
-const error = ref('');
-const errores = ref({});
-
-// Llenar formulario con los datos del cliente
-function llenar(cliente) {
-    for (const campo of Object.keys(formulario)) {
-        formulario[campo] = cliente[campo] ?? '';
-    }
-
-    correo.value = cliente.email ?? '';
+import {ref,reactive,computed,onMounted} from 'vue'
+import {RouterLink,useRouter} from 'vue-router'
+import {ArrowLeft,UserRound,ShoppingBag,Wallet,Clock,Lock,LogOut,ChevronRight} from 'lucide-vue-next'
+import api,{cerrarSesion,obtenerUsuario,usuario} from '../Services/auth.js'
+import {obtenerMiPerfil,actualizarMiPerfil} from '../Services/clientes.js'
+import {listarPedidos} from '../Services/pedidos.js'
+const router=useRouter()
+const ficha=ref(null),pedidos=ref(null),fallo=ref(''),falloPedidos=ref(false),accion=ref(''),aviso=ref(''),error=ref('')
+const datos=reactive({nombre:'',apellido:'',telefono:'',direccion:''})
+const claves=reactive({current_password:'',password:'',password_confirmation:''})
+function llenar(c){
+ ficha.value=c
+ for(const k in datos)datos[k]=String(c[k]??'')
 }
-
-// Consultar información personal
-async function cargarPerfil() {
-    cargando.value = true;
-    error.value = '';
-
-    try {
-        llenar(await obtenerMiPerfil());
-        disponible.value = true;
-
-    } catch (e) {
-        error.value =
-            e.response?.data?.mensaje ||
-            e.response?.data?.message ||
-            'No se pudo cargar tu perfil.';
-
-    } finally {
-        cargando.value = false;
-    }
+async function perfil(){
+ fallo.value=''
+ try{llenar(await obtenerMiPerfil())}catch{fallo.value='No se pudo cargar tu perfil.'}
 }
-
-// Guardar cambios del perfil
-async function guardar() {
-    if (guardando.value || !disponible.value) return;
-
-    guardando.value = true;
-    mensaje.value = '';
-    error.value = '';
-    errores.value = {};
-
-    try {
-        const datos = Object.fromEntries(
-            Object.entries(formulario).map(([k, v]) => [k, v.trim()])
-        );
-
-        const respuesta = await actualizarMiPerfil(datos);
-
-        llenar(respuesta.cliente);
-
-        mensaje.value = respuesta.mensaje ||
-            'Perfil actualizado correctamente.';
-
-        await obtenerUsuario();
-
-        // Mostrar confirmación antes de regresar
-        await new Promise(resolve => setTimeout(resolve, 1500));
-
-        // Regresar automáticamente al catálogo
-        await router.push('/tienda');
-
-    } catch (e) {
-        errores.value = e.response?.data?.errors || {};
-
-        error.value = mensaje.value
-            ? 'Los cambios se guardaron, pero no se pudo completar el regreso a la tienda.'
-            : Object.keys(errores.value).length
-                ? 'Revisá los campos indicados.'
-                : (
-                    e.response?.data?.mensaje ||
-                    e.response?.data?.message ||
-                    'No se pudieron guardar los cambios.'
-                );
-
-    } finally {
-        guardando.value = false;
-    }
+function resumir(lista){
+ const cent=v=>Math.round(Number(v)*100)
+ return lista.filter(p=>!['cancelado','pendiente_cotizacion','cotizacion_enviada','cotizacion_rechazada'].includes(p.estado)&&Number(p.total)>0).map(p=>{
+  const suma=estado=>p.pagos.reduce((n,a)=>n+(a.estado===estado?cent(a.monto):0),0)
+  return {p,total:cent(p.total),saldo:Math.max(0,cent(p.total)-suma('confirmado')),revision:suma('pendiente_verificacion')}
+ })
 }
-
-onMounted(cargarPerfil);
+async function compras(){
+ falloPedidos.value=false
+ try{pedidos.value=resumir(await listarPedidos())}catch{falloPedidos.value=true}
+}
+const monto=c=>'L '+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+const suma=k=>pedidos.value.reduce((n,x)=>n+x[k],0)
+const tarjetas=computed(()=>pedidos.value?[[ShoppingBag,'Compras',pedidos.value.length],[Wallet,'Saldo pendiente',monto(suma('saldo'))],[Clock,'En revisión',monto(suma('revision'))]]:[])
+const nombre=computed(()=>[ficha.value?.nombre,ficha.value?.apellido].filter(Boolean).join(' '))
+const fecha=v=>!v?'':/Z$|[+-]\d\d:\d\d$/.test(v)?new Date(v).toLocaleDateString('es-HN',{timeZone:'America/Tegucigalpa'}):v.slice(0,10).split('-').reverse().join('/')
+async function hacer(tipo){
+ if(accion.value)return
+ accion.value=tipo;error.value='';aviso.value=''
+ try{
+  if(tipo==='salir'){await cerrarSesion();await router.replace('/login');return}
+  if(tipo==='datos'){
+   const r=await actualizarMiPerfil(Object.fromEntries(Object.entries(datos).map(([k,v])=>[k,v.trim()])))
+   llenar(r.cliente);aviso.value='Guardamos tus cambios.'
+   try{await obtenerUsuario()}catch{aviso.value+=' Actualizá la página para refrescar el nombre del menú.'}
+  }else{
+   if(claves.password!==claves.password_confirmation){error.value='Las contraseñas nuevas no coinciden.';return}
+   const r=await api.put('/mi-perfil/clave',{...claves})
+   aviso.value=r.data.mensaje
+  }
+ }catch(e){
+  const r=e.response
+  error.value=r?.status===429?'Demasiados intentos. Esperá un minuto.':r?.status===401?'Volvé a iniciar sesión.':Object.values(r?.data?.errors||{}).flat()[0]||r?.data?.mensaje||'No se pudo completar la solicitud. Intentá nuevamente.'
+ }finally{
+  if(tipo==='clave')for(const k in claves)claves[k]=''
+  accion.value=''
+ }
+}
+onMounted(()=>{perfil();compras()})
 </script>
-
 <template>
-    <main class="min-h-screen bg-[#FFF8FC] px-4 py-8 sm:px-6">
-
-        <div class="mx-auto max-w-3xl">
-
-            <!-- REGRESAR A LA TIENDA -->
-            <RouterLink
-                to="/tienda"
-                class="inline-flex items-center gap-2
-                       text-pink-600 hover:text-pink-800 mb-6"
-            >
-                <ArrowLeft :size="18" />
-                Volver a la tienda
-            </RouterLink>
-
-            <h1 class="text-3xl font-bold text-gray-800">
-                Mi perfil
-            </h1>
-
-            <p class="mt-2 mb-6 text-gray-500">
-                Consulta y actualiza tu información personal.
-            </p>
-
-            <!-- INFORMACION PERSONAL -->
-            <section class="rounded-2xl bg-white border
-                            border-pink-100 shadow-sm p-5 sm:p-8">
-
-                <div
-                    v-if="cargando"
-                    class="flex items-center gap-2 text-gray-500"
-                >
-                    <LoaderCircle class="animate-spin" />
-                    Cargando perfil...
-                </div>
-
-                <template v-else>
-
-                    <!-- MENSAJE DE ERROR -->
-                    <p
-                        v-if="error"
-                        role="alert"
-                        class="mb-4 rounded-lg bg-red-50 p-3 text-red-700"
-                    >
-                        {{ error }}
-                    </p>
-
-                    <!-- MENSAJE DE CONFIRMACION -->
-                    <p
-                        v-if="mensaje"
-                        role="status"
-                        class="mb-4 rounded-lg bg-green-50 p-3 text-green-700"
-                    >
-                        {{ mensaje }}
-                    </p>
-
-                    <button
-                        v-if="!disponible"
-                        @click="cargarPerfil"
-                        class="text-pink-600 underline"
-                    >
-                        Volver a intentar
-                    </button>
-
-                    <form
-                        v-else
-                        @submit.prevent="guardar"
-                        class="space-y-5"
-                    >
-
-                        <!-- INFORMACION DEL CLIENTE -->
-                        <div class="flex items-center gap-4
-                                    border-b border-gray-100 pb-5">
-
-                            <div class="rounded-full bg-pink-100
-                                        p-4 text-pink-600">
-                                <UserRound :size="28" />
-                            </div>
-
-                            <div>
-                                <h2 class="font-semibold text-gray-800">
-                                    {{ formulario.nombre }}
-                                    {{ formulario.apellido }}
-                                </h2>
-
-                                <p class="text-sm text-gray-500">
-                                    Cuenta de cliente
-                                </p>
-                            </div>
-
-                        </div>
-
-                        <!-- CAMPOS PERSONALES -->
-                        <div class="grid gap-4 sm:grid-cols-2">
-
-                            <div
-                                v-for="campo in [
-                                    { id: 'nombre', label: 'Nombre', max: 255 },
-                                    { id: 'apellido', label: 'Apellido', max: 255 },
-                                    { id: 'telefono', label: 'Teléfono', max: 20 }
-                                ]"
-                                :key="campo.id"
-                            >
-
-                                <label
-                                    :for="campo.id"
-                                    class="block mb-1 text-sm
-                                           font-medium text-gray-700"
-                                >
-                                    {{ campo.label }}
-                                </label>
-
-                                <input
-                                    :id="campo.id"
-                                    v-model="formulario[campo.id]"
-                                    :type="campo.id === 'telefono' ? 'tel' : 'text'"
-                                    :maxlength="campo.max"
-                                    :disabled="guardando"
-                                    required
-                                    class="w-full rounded-lg border
-                                           border-gray-300 p-3
-                                           focus:outline-pink-500"
-                                />
-
-                                <p
-                                    v-if="errores[campo.id]"
-                                    class="mt-1 text-sm text-red-600"
-                                >
-                                    {{ errores[campo.id][0] }}
-                                </p>
-
-                            </div>
-
-                            <!-- CORREO ELECTRONICO -->
-                            <div>
-
-                                <label
-                                    for="correo"
-                                    class="block mb-1 text-sm
-                                           font-medium text-gray-700"
-                                >
-                                    Correo electrónico
-                                </label>
-
-                                <input
-                                    id="correo"
-                                    :value="correo"
-                                    readonly
-                                    class="w-full rounded-lg border
-                                           border-gray-200 bg-gray-50
-                                           p-3 text-gray-500"
-                                />
-
-                                <p class="mt-1 text-xs text-gray-500">
-                                    El correo de acceso no se modifica aquí.
-                                </p>
-
-                            </div>
-
-                        </div>
-
-                        <!-- DIRECCION DE ENTREGA -->
-                        <div>
-
-                            <label
-                                for="direccion"
-                                class="block mb-1 text-sm
-                                       font-medium text-gray-700"
-                            >
-                                Dirección de entrega
-                            </label>
-
-                            <textarea
-                                id="direccion"
-                                v-model="formulario.direccion"
-                                maxlength="1000"
-                                rows="3"
-                                :disabled="guardando"
-                                class="w-full rounded-lg border
-                                       border-gray-300 p-3
-                                       focus:outline-pink-500"
-                            ></textarea>
-
-                            <p
-                                v-if="errores.direccion"
-                                class="text-sm text-red-600"
-                            >
-                                {{ errores.direccion[0] }}
-                            </p>
-
-                        </div>
-
-                        <!-- GUARDAR CAMBIOS -->
-                        <button
-                            type="submit"
-                            :disabled="guardando"
-                            class="flex w-full items-center
-                                   justify-center gap-2 rounded-lg
-                                   bg-pink-600 px-5 py-3 font-medium
-                                   text-white hover:bg-pink-700
-                                   disabled:opacity-50 sm:w-auto"
-                        >
-
-                            <LoaderCircle
-                                v-if="guardando"
-                                :size="18"
-                                class="animate-spin"
-                            />
-
-                            <Save v-else :size="18" />
-
-                            {{ guardando ? 'Guardando...' : 'Guardar cambios' }}
-
-                        </button>
-
-                    </form>
-
-                </template>
-
-            </section>
-
-            <p class="text-xs text-center text-gray-400 mt-7">
-                Tienda Yoly · Tu tienda de confianza
-            </p>
-
-        </div>
-
-    </main>
+<main class="perfil">
+ <div class="hoja">
+  <nav><RouterLink to="/tienda"><ArrowLeft :size="18"/>Volver a la tienda</RouterLink><button :disabled="!!accion" @click="hacer('salir')"><LogOut :size="17"/>Cerrar sesión</button></nav>
+  <header><span>{{nombre.charAt(0).toUpperCase()||'Y'}}</span><div><small>MI PERFIL</small><h1>{{nombre||'Mi cuenta'}}</h1><p>{{usuario?.email||ficha?.email}}</p></div></header>
+  <p v-if="falloPedidos">No se pudieron consultar tus compras. <button @click="compras">Reintentar</button></p>
+  <template v-else-if="pedidos">
+   <div class="resumen"><article v-for="[icono,titulo,valor] in tarjetas" :key="titulo"><component :is="icono" :size="21"/>{{titulo}}<strong>{{valor}}</strong></article></div>
+   <p class="nota">Los pagos en revisión siguen incluidos en el saldo hasta que la tienda los confirme.</p>
+  </template>
+  <p v-else>Cargando compras…</p>
+  <div class="columnas">
+   <section>
+    <h2><UserRound/>Datos personales</h2>
+    <p v-if="fallo">{{fallo}} <button @click="perfil">Reintentar</button></p>
+    <form v-else-if="ficha" @submit.prevent="hacer('datos')">
+     <fieldset :disabled="!!accion">
+      <label>Nombre<input v-model="datos.nombre" required maxlength="255" autocomplete="given-name"></label>
+      <label>Apellido<input v-model="datos.apellido" required maxlength="255" autocomplete="family-name"></label>
+      <label>Teléfono<input v-model="datos.telefono" required type="tel" maxlength="20" autocomplete="tel"></label>
+      <label>Dirección<textarea v-model="datos.direccion" maxlength="1000" rows="3" autocomplete="street-address"></textarea></label>
+      <button class="principal">{{accion==='datos'?'Guardando…':'Guardar cambios'}}</button>
+     </fieldset>
+    </form>
+    <p v-else>Cargando perfil…</p>
+   </section>
+   <div>
+    <section class="historial">
+     <h2><ShoppingBag/>Últimas compras</h2>
+     <p v-if="pedidos?.length===0">Todavía no tenés compras registradas.</p>
+     <RouterLink v-for="x in pedidos?.slice(0,3)" :key="x.p.id" class="fila" :to="{path:'/mis-pedidos',query:{aviso:String(x.p.id)}}">
+      <span>Pedido #{{x.p.id}}<small>{{fecha(x.p.fecha_pedido)}}</small></span>
+      <span>{{monto(x.total)}}<small>{{x.saldo?'Saldo '+monto(x.saldo):'Pagado'}}</small></span><ChevronRight :size="16"/>
+     </RouterLink>
+     <RouterLink class="todos" to="/mis-pedidos">Ver todos mis pedidos <ChevronRight :size="17"/></RouterLink>
+    </section>
+    <section>
+     <details><summary><Lock :size="19"/>Cambiar contraseña</summary>
+      <form @submit.prevent="hacer('clave')"><fieldset :disabled="!!accion">
+       <input type="hidden" autocomplete="username" :value="usuario?.email">
+       <label>Contraseña actual<input type="password" required autocomplete="current-password" v-model="claves.current_password"></label>
+       <label>Nueva contraseña<input type="password" placeholder="Mínimo 8 caracteres" minlength="8" required autocomplete="new-password" v-model="claves.password"></label>
+       <label>Repetí la nueva contraseña<input type="password" required minlength="8" autocomplete="new-password" v-model="claves.password_confirmation"></label>
+       <p class="nota">Al guardar, se cerrarán las demás sesiones de tu cuenta.</p>
+       <button class="principal">{{accion==='clave'?'Actualizando…':'Actualizar contraseña'}}</button>
+      </fieldset></form>
+     </details>
+    </section>
+   </div>
+  </div>
+  <p v-if="error||aviso" role="status" class="mensaje" :class="{error}">{{error||aviso}} <button aria-label="Cerrar mensaje" @click="error='';aviso=''">×</button></p>
+ </div>
+</main>
 </template>
+<style scoped>
+.perfil{min-height:100vh;background:#fff6fa;color:#482038;padding:24px 16px 80px;overflow-wrap:anywhere}
+.hoja{max-width:960px;margin:auto}
+nav,header,button,a,h2,summary,.mensaje{display:flex;align-items:center;gap:9px}
+nav,.mensaje{justify-content:space-between}
+a,button,summary{font-weight:600;color:#901445;cursor:pointer}
+nav{font-size:14px;flex-wrap:wrap}
+header{margin:32px 0 24px;gap:18px}
+header span{display:grid;place-items:center;flex:none;background:#f6d2e4;color:#99114a;border-radius:50%;width:70px;height:70px;font:bold 32px Georgia}
+small{display:block;font-size:13px;color:#71495f;font-weight:400}
+header small{font-weight:bold;letter-spacing:2px}
+h1,h2{font:bold clamp(26px,4vw,40px)/1.25 Georgia,serif;color:#591f3b}
+h2{font-size:23px;margin-bottom:12px}
+.resumen,.columnas{display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.columnas{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;margin-top:22px}
+article,section{padding:22px;border:1px solid #eed5e1;border-radius:22px;background:#fbe4ef}
+article{display:grid;gap:7px;font-weight:500}
+article:nth-child(2){background:#ede7fb}
+article:nth-child(3){background:#ffeddd}
+strong{font-size:23px;color:#901445}
+.nota{color:#71495f;font-size:14px;margin:12px 0}
+section{background:#fceef5;margin-bottom:14px}
+.historial{background:#f2ebfc}
+.fila{padding:14px 0;border-bottom:1px solid #e2d3e5;flex-wrap:wrap}
+.fila span:nth-child(2){margin-left:auto;text-align:right}
+.todos{margin-top:18px}
+label{display:block;margin-top:13px;font-size:14px;font-weight:600}
+fieldset{min-width:0}
+input,textarea{display:block;background:#fff8fb;border:1px solid #ddbccc;padding:11px;border-radius:12px;width:100%;margin-top:6px;font-size:16px;font-weight:400;color:#402233}
+input[type=hidden]{display:none}
+.principal{margin-top:18px;background:#99144c;color:white;width:100%;justify-content:center;border-radius:13px;padding:13px}
+button:disabled{opacity:.6}
+summary:after{content:'+';margin-left:auto}
+details[open] summary:after{content:'−'}
+.mensaje{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#daf4e9;color:#124f3c;border-radius:14px;padding:12px 18px;width:min(440px,90vw);box-shadow:0 5px 24px #51203b25;z-index:50}
+.mensaje button{font-size:23px}
+.error{background:#ffe3ec;color:#87143e}
+@media(max-width:700px){.columnas{grid-template-columns:100%;gap:0}.resumen{grid-template-columns:100%;gap:8px}article{display:flex;align-items:center;padding:14px;font-size:14px;flex-wrap:wrap}strong{font-size:17px;margin-left:auto}section{padding:16px}header span{width:50px;height:50px}header{gap:10px}header p{font-size:14px}}
+</style>

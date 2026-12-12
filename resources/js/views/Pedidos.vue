@@ -1,11 +1,25 @@
 <script setup>
+import ReciboPago from './ReciboPago.vue'
+function fechaLocalPedido(valor) {
+    if (!valor || !/Z$|[+-]\d\d:\d\d$/.test(valor)) return fecha(valor)
+    const instante = new Date(valor)
+    if (Number.isNaN(instante.getTime())) return fecha(valor)
+    const local = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Tegucigalpa'}).format(instante)
+    return local.split('-').reverse().join('/')
+}
+
+import PlanCuotas from './PlanCuotas.vue';
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { registrarPago, confirmarPago, rechazarPago } from '../Services/pagos.js';
-import { RouterLink } from 'vue-router';
+import { RouterLink, useRoute } from 'vue-router';
+import CuentasPorCobrar from './CuentasPorCobrar.vue';
+const rutaActual = useRoute();
+const enCobros = computed(() => rutaActual.query.vista === 'cobros');
 import { usarDescargaComprobante } from '../Services/comprobantes.js';
 const { descargando, errorDescarga, descargarComprobante } = usarDescargaComprobante();
 import { ArrowLeft, Search, Eye, X, ShoppingBag, Clock, Package, CheckCircle2, LoaderCircle, Wallet, Truck, PackageOpen, PackageCheck, XCircle, RefreshCw, CalendarDays, Save, Download } from 'lucide-vue-next';
 import {
+    actualizarEstadoPedido,
     listarPedidos,
     obtenerPedido,
     obtenerFinanzasPedido,
@@ -174,6 +188,8 @@ const resumen = computed(() => [
     { nombre: 'Cancelados', cantidad: cantidadEstado('cancelado'), icono: XCircle }
 ]);
 async function verPedido(p) {
+    avisoEstado.value = '';
+    errorEstado.value = '';
     modalCancelacion.value = false;
     motivoCancelacion.value = '';
     errorCancelacion.value = '';
@@ -222,6 +238,7 @@ async function guardarFechaEntrega() {
     } finally { guardandoFecha.value = false; }
 }
 function cerrar() {
+    if (cambiandoEstado.value) return;
 
     if (
         guardandoFecha.value ||
@@ -242,7 +259,27 @@ function cerrar() {
 
     modal.value = false;
 }
-onMounted(cargarPedidos);
+import { useRoute as rutaAvisos } from 'vue-router'
+import { nextTick as tickAviso } from 'vue'
+const destinoAviso = rutaAvisos()
+onMounted(async () => {
+    await cargarPedidos()
+    const id = destinoAviso.query.aviso
+    if (!id) return
+    const pedido = pedidos.value.find(p => String(p.id) === id)
+    if (!pedido) return
+    await verPedido(pedido)
+    const pago = destinoAviso.query.pago
+    if (pago !== 'seccion' && (!pago || !/^\d+$/.test(pago))) return
+    await tickAviso()
+    const fila = document.getElementById('abono-aviso-' + pago)
+    const objetivo = fila || document.getElementById('pagos-aviso')
+    if (objetivo) {
+        objetivo.scrollIntoView({block:'center', inline:'nearest'})
+        objetivo.focus({preventScroll:true})
+        objetivo.animate?.([{backgroundColor:'#f7cce2'}, {backgroundColor:'transparent'}], 2400)
+    }
+});
 
 // GESTIÓN DE PAGOS RF45
 const procesandoPago = ref(false);
@@ -288,19 +325,20 @@ const confirmacionPago = ref(null);
 function cancelarConfirmacion() { confirmacionPago.value = null; }
 function solicitarConfirmacion(pago, confirmar) {
     if (procesandoPago.value || guardandoFecha.value) return;
-    confirmacionPago.value = { pago, confirmar };
+    confirmacionPago.value = { pago, confirmar, motivo: '' };
 }
 async function aceptarConfirmacion() {
     const accion = confirmacionPago.value;
+    if (!accion || (!accion.confirmar && !accion.motivo.trim())) return;
     confirmacionPago.value = null;
-    if (accion) await procesarPago(accion.pago, accion.confirmar === true);
+    await procesarPago(accion.pago, accion.confirmar === true, accion.motivo.trim());
 }
-async function procesarPago(pago, confirmar) {
+async function procesarPago(pago, confirmar, motivo) {
     if (procesandoPago.value || guardandoFecha.value || pago.estado !== 'pendiente_verificacion' || (confirmar && bloqueaPago.value)) return;
     const id = detalle.value.id;
     procesandoPago.value = true; errorPago.value = ''; mensajePago.value = '';
     try {
-        const r = await (confirmar ? confirmarPago(pago.id) : rechazarPago(pago.id));
+        const r = await (confirmar ? confirmarPago(pago.id) : rechazarPago(pago.id, motivo));
         await verPedido({id});
         await cargarPedidos();
         if (errorDetalle.value || errorFinanzas.value) {
@@ -472,13 +510,91 @@ async function confirmarCancelacionPedido() {
         procesandoCancelacion.value = false;
     }
 }
+const cambiandoEstado = ref(false);
+const avisoEstado = ref('');
+const errorEstado = ref('');
+
+function pasoPedido(p, f) {
+    if (!p) return null;
+    const ruta = p.tipo_pedido === 'normal'
+        ? [p.estado === 'pendiente_pago' ? 'pendiente_pago' : 'pago_completado', 'listo_entrega', 'entregado']
+        : ['anticipo_recibido', 'solicitado_proveedor', 'recibido_tienda', 'listo_entrega', 'entregado'];
+    const i = ruta.indexOf(p.estado);
+    if (i < 0 || !ruta[i + 1]) return null;
+    const estado = ruta[i + 1];
+    const normal = p.tipo_pedido === 'normal';
+    const completo = estado === 'entregado';
+    const total = centavosPago(p.total);
+    const requerido = normal ? 0 : completo ? total : Math.max(Math.ceil(total/2), centavosPago(p.anticipo_requerido));
+    const pagado = centavosPago(f?.total_pagado);
+    const valido = f?.total_pagado != null && Number.isFinite(pagado) &&
+        total > 0 && (normal || requerido > 0) && Number(f.id) === Number(p.id);
+    const falta = Math.max(0, requerido - pagado);
+    const bloqueo = !valido ? 'No se pudo verificar el pago. Volvé a abrir el pedido.'
+        : falta ? `Faltan ${moneda(falta / 100)} para completar el ${completo ? 'pago' : 'anticipo'}. Solo cuentan los pagos confirmados.` : '';
+    return { estado, bloqueo };
+}
+
+const paso = computed(() => pasoPedido(detalle.value, finanzas.value));
+const ocupadoEstado = computed(() => cambiandoEstado.value || procesandoPago.value ||
+    enviandoCotizacion.value || guardandoFecha.value || procesandoCancelacion.value ||
+    modalCancelacion.value || !!confirmacionPago.value || formularioPagoAbierto.value);
+
+const dialogoEstado = ref(null);
+const cambioPendiente = ref(null);
+
+function avanzarPedido() {
+    if (ocupadoEstado.value || !paso.value || paso.value.bloqueo || dialogoEstado.value?.open) return;
+    cambioPendiente.value = { id: detalle.value.id, destino: paso.value.estado };
+    dialogoEstado.value.showModal();
+}
+
+function volverEstado() {
+    cambioPendiente.value = null;
+    dialogoEstado.value?.close();
+}
+
+async function confirmarEstado() {
+    if (!cambioPendiente.value || ocupadoEstado.value) return;
+    const { id, destino } = cambioPendiente.value;
+    volverEstado();
+    if (detalle.value?.id !== id || paso.value?.estado !== destino || paso.value.bloqueo) return;
+    cambiandoEstado.value = true;
+    let fallo = '';
+    try {
+        try {
+            await actualizarEstadoPedido(id, destino);
+        } catch (e) {
+            fallo = mensajeError(e, 'No se pudo confirmar el cambio. Verificá el estado antes de reintentar.');
+        }
+        await verPedido({ id });
+        await cargarPedidos();
+        if (detalle.value?.id === id) {
+            errorEstado.value = fallo;
+            if (!fallo) avisoEstado.value = 'Estado actualizado a «' + nombreEstado(destino) + '».';
+        }
+    } finally {
+        cambiandoEstado.value = false;
+    }
+}
+
 </script>
 
 <template>
     <main class="min-h-screen bg-[#FFF8FC] p-4 sm:p-6 lg:p-10">
         <div class="max-w-7xl mx-auto space-y-6">
             <RouterLink to="/inicio" class="inline-flex items-center gap-2 text-pink-600 text-sm"><ArrowLeft :size="18" /> Volver al panel</RouterLink>
-            <div><h1 class="text-3xl font-bold text-gray-800">Pedidos</h1><p class="text-gray-500 mt-1">Consulta general de pedidos de Tienda Yoly.</p></div>
+            <div class="flex flex-wrap justify-between gap-3 items-center">
+                <h1 class="text-3xl font-bold text-[#54233f]" style="font-family:'Bodoni Moda',Georgia,serif">{{ enCobros ? 'Cuentas por cobrar' : 'Pedidos' }}</h1>
+                <RouterLink :to="enCobros ? '/pedidos' : '/pedidos?vista=cobros'" class="rounded-xl bg-pink-100 text-pink-900 px-4 py-3">{{ enCobros ? 'Ver pedidos' : 'Cuentas por cobrar' }}</RouterLink>
+            </div>
+            <template v-if="enCobros">
+                <button type="button" @click="cargarPedidos" :disabled="cargando" class="text-pink-800 inline-flex items-center gap-2"><RefreshCw :size="17"/>Actualizar saldos</button>
+                <p v-if="cargando" role="status">Consultando saldos…</p>
+                <p v-else-if="error" role="alert">{{error}}</p>
+                <CuentasPorCobrar v-else :pedidos="pedidos" @abrir="verPedido"/>
+            </template>
+            <template v-else>
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <h2 class="text-lg font-bold text-gray-800">Resumen de pedidos</h2>
                 <button @click="cargarPedidos" :disabled="cargando" class="inline-flex items-center gap-2 rounded-xl bg-pink-50 px-4 py-2 text-sm text-pink-600 disabled:opacity-50"><RefreshCw :size="18" :class="{ 'animate-spin': cargando }" /> Actualizar</button>
@@ -499,26 +615,43 @@ async function confirmarCancelacionPedido() {
                 </div>
                 <p v-if="cargando" class="py-10 text-center text-gray-500">Cargando pedidos...</p>
                 <div v-else-if="error" class="text-red-600 p-4" role="alert">{{ error }} <button @click="cargarPedidos" class="underline ml-2">Reintentar</button></div>
-                <div v-else class="overflow-x-auto">
+                <div v-else class="lista-yoly overflow-x-auto">
                     <table class="w-full text-sm text-left whitespace-nowrap">
                         <thead class="bg-pink-50 text-gray-600"><tr><th v-for="h in ['Pedido','Cliente','Tipo','Fecha','Entrega','Total','Estado','Estado del pago','Acción']" :key="h" class="p-3">{{ h }}</th></tr></thead>
-                        <tbody><tr v-for="p in filtrados" :key="p.id" class="border-b border-pink-50"><td class="p-3"><p class="font-semibold">#{{ p.id }}</p><p class="text-xs text-gray-500">{{ p.codigo_seguimiento }}</p></td><td class="p-3">{{ nombreCliente(p) }}</td><td class="p-3">{{ tipo(p) }}</td><td class="p-3">{{ fecha(p.fecha_pedido) }}</td><td class="p-3">{{ fecha(p.fecha_entrega_prevista) }}</td><td class="p-3 font-medium">{{ moneda(p.total) }}</td><td class="p-3"><span :class="claseEstado(p.estado)" class="px-2 py-1 rounded-lg text-xs">{{ nombreEstado(p.estado) }}</span></td><td class="p-3"><span class="rounded-lg px-2 py-1 text-xs" :class="estadoFinanciero(p) === 'Pagado' ? 'bg-green-100 text-green-700' : estadoFinanciero(p) === 'Pago rechazado' ? 'bg-red-100 text-red-700' : 'bg-amber-50 text-gray-700'">{{ estadoFinanciero(p) }}</span></td><td class="p-3"><button @click="verPedido(p)" class="text-pink-600 flex items-center gap-1" :aria-label="`Ver pedido ${p.id}`"><Eye :size="19" /> Ver</button></td></tr></tbody>
+                        <tbody><tr v-for="p in filtrados" :key="p.id" class="border-b border-pink-50"><td data-label="Pedido" class="p-3"><p class="font-semibold">#{{ p.id }}</p><p class="text-xs text-gray-500">{{ p.codigo_seguimiento }}</p></td><td data-label="Cliente" class="p-3">{{ nombreCliente(p) }}</td><td data-label="Tipo" class="p-3">{{ tipo(p) }}</td><td data-label="Fecha" class="p-3">{{ fechaLocalPedido(p.fecha_pedido) }}</td><td data-label="Entrega" class="p-3">{{ fecha(p.fecha_entrega_prevista) }}</td><td data-label="Total" class="p-3 font-medium">{{ moneda(p.total) }}</td><td data-label="Estado" class="p-3"><span :class="claseEstado(p.estado)" class="px-2 py-1 rounded-lg text-xs">{{ nombreEstado(p.estado) }}</span></td><td data-label="Estado del pago" class="p-3"><span class="rounded-lg px-2 py-1 text-xs" :class="estadoFinanciero(p) === 'Pagado' ? 'bg-green-100 text-green-700' : estadoFinanciero(p) === 'Pago rechazado' ? 'bg-red-100 text-red-700' : 'bg-amber-50 text-gray-700'">{{ estadoFinanciero(p) }}</span></td><td data-label="Acción" class="p-3"><button @click="verPedido(p)" class="text-pink-600 flex items-center gap-1" :aria-label="`Ver pedido ${p.id}`"><Eye :size="19" /> Ver</button></td></tr></tbody>
                     </table>
                     <p v-if="!filtrados.length" class="text-center text-gray-500 py-10">No hay pedidos que coincidan con la búsqueda.</p>
                     <p class="text-xs text-gray-500 mt-4">Mostrando {{ filtrados.length }} de {{ pedidos.length }} pedidos.</p>
                 </div>
             </section>
+            </template>
         </div>
         <Teleport to="body">
             <div v-if="modal" @click.self="cerrar" @keydown.esc="cerrar" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-                <section role="dialog" aria-modal="true" aria-label="Detalles del pedido" class="bg-white rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto p-5 sm:p-7 space-y-5">
+                <section :inert="cambiandoEstado" role="dialog" aria-modal="true" aria-label="Detalles del pedido" class="bg-white rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto p-5 sm:p-7 space-y-5">
                     <header class="flex justify-between items-center"><h2 class="text-xl font-bold text-gray-800">Detalles del pedido <span v-if="detalle">#{{ detalle.id }}</span></h2><button @click="cerrar" :disabled="enviandoCotizacion || procesandoPago || guardandoFecha" aria-label="Cerrar" class="p-2 text-gray-500"><X :size="24"/></button></header>
                     <div v-if="cargandoDetalle" class="flex justify-center gap-2 py-10 text-gray-500"><LoaderCircle class="animate-spin"/> Cargando información...</div>
                     <p v-else-if="errorDetalle" class="text-red-600" role="alert">{{ errorDetalle }}</p>
                     <template v-else-if="detalle">
                         <div class="grid sm:grid-cols-2 gap-3 bg-pink-50 rounded-xl p-4 text-sm">
-                            <p><strong>Cliente:</strong> {{ nombreCliente(detalle) }}</p><p><strong>Código:</strong> {{ detalle.codigo_seguimiento }}</p><p><strong>Tipo:</strong> {{ tipo(detalle) }}</p><p><strong>Estado:</strong> {{ nombreEstado(detalle.estado) }}</p><p><strong>Fecha del pedido:</strong> {{ fecha(detalle.fecha_pedido) }}</p><p><strong>Entrega prevista:</strong> {{ fecha(detalle.fecha_entrega_prevista) }}</p><p v-if="detalle.motivo_cancelacion" class="sm:col-span-2"><strong>Motivo de cancelación:</strong> {{ detalle.motivo_cancelacion }}</p>
+                            <p><strong>Cliente:</strong> {{ nombreCliente(detalle) }}</p><p><strong>Código:</strong> {{ detalle.codigo_seguimiento }}</p><p><strong>Tipo:</strong> {{ tipo(detalle) }}</p><p><strong>Estado:</strong> {{ nombreEstado(detalle.estado) }}</p><p><strong>Fecha del pedido:</strong> {{ fechaLocalPedido(detalle.fecha_pedido) }}</p><p><strong>Entrega prevista:</strong> {{ fecha(detalle.fecha_entrega_prevista) }}</p><p v-if="detalle.motivo_cancelacion" class="sm:col-span-2"><strong>Motivo de cancelación:</strong> {{ detalle.motivo_cancelacion }}</p>
                         </div>
+                        <section v-if="paso || avisoEstado || errorEstado" class="rounded-xl border border-pink-100 p-4 space-y-3 text-sm">
+                            <h3 class="flex items-center gap-2 font-bold text-gray-800">
+                                <Truck :size="20" class="text-pink-500"/> Estado del pedido
+                            </h3>
+                            <p v-if="avisoEstado" role="status" class="text-green-700">{{ avisoEstado }}</p>
+                            <p v-if="errorEstado" role="alert" class="text-red-700">{{ errorEstado }}</p>
+                            <template v-if="paso">
+                                <p>Próximo estado · <strong>{{ nombreEstado(paso.estado) }}</strong></p>
+                                <p v-if="paso.bloqueo" class="rounded-xl bg-amber-50 p-3 text-amber-900">{{ paso.bloqueo }}</p>
+                                <p v-else-if="formularioPagoAbierto">Cerrá el formulario de pago para continuar.</p>
+                                <button type="button" @click="avanzarPedido" :disabled="ocupadoEstado || !!paso.bloqueo"
+                                    class="rounded-xl bg-pink-600 px-4 py-3 text-white disabled:opacity-50 disabled:cursor-not-allowed">
+                                    {{ cambiandoEstado ? 'Actualizando…' : paso.estado === 'entregado' ? 'Confirmar entrega' : 'Marcar como ' + nombreEstado(paso.estado).toLowerCase() }}
+                                </button>
+                            </template>
+                        </section>
                         <section class="border border-pink-100 rounded-xl p-4 space-y-3">
                             <h3 class="flex items-center gap-2 font-bold text-gray-800"><CalendarDays :size="20" class="text-pink-500" /> Programar entrega</h3>
                             <form v-if="puedeEditarFecha" @submit.prevent="guardarFechaEntrega" class="space-y-3">
@@ -662,7 +795,8 @@ async function confirmarCancelacionPedido() {
                         </div>
                         <p v-if="errorFinanzas" class="text-red-600 text-sm" role="alert">{{ errorFinanzas }}</p>
                         <template v-if="finanzas">
-                            <h3 class="font-bold">Cuotas</h3><div v-for="c in finanzas.cuotas || []" :key="c.id" class="border-b border-pink-100 pb-3 text-sm"><p class="font-medium">Cuota {{ c.numero_cuota }} — {{ moneda(c.monto) }}</p><p class="text-gray-500">Vence: {{ fecha(c.fecha_vencimiento) }} · {{ c.estado }}</p><p>Pagado: {{ moneda(c.total_pagado) }} · Saldo: {{ moneda(c.saldo_pendiente) }}</p></div><p v-if="!finanzas.cuotas?.length" class="text-gray-500 text-sm">Sin cuotas registradas.</p>
+                            <PlanCuotas v-if="finanzas && detalle" :key="detalle.id" :pedido="detalle" :finanzas="finanzas" admin @actualizar="verPedido" />
+<h3 class="font-bold">Cuotas</h3><div v-for="c in finanzas.cuotas || []" :key="c.id" class="border-b border-pink-100 pb-3 text-sm"><p class="font-medium">Cuota {{ c.numero_cuota }} — {{ moneda(c.monto) }}</p><p class="text-gray-500">Vence: {{ fecha(c.fecha_vencimiento) }} · {{ c.estado }}</p><p>Pagado: {{ moneda(c.total_pagado) }} · Saldo: {{ moneda(c.saldo_pendiente) }}</p></div><p v-if="!finanzas.cuotas?.length" class="text-gray-500 text-sm">Sin cuotas registradas.</p>
                             <section class="border border-pink-100 rounded-xl p-4 space-y-3 mb-5">
     <p v-if="finanzas && !bloqueaPago" class="text-sm">Pendiente de verificar: <strong>{{ moneda(pagosReservados / 100) }}</strong> · Disponible para registrar: <strong class="text-pink-700">{{ moneda(disponiblePago) }}</strong></p>
     <p v-if="bloqueaPago && detalle.estado !== 'cancelado'" class="text-sm text-amber-700">Los pagos se habilitarán cuando el cliente acepte la cotización.</p>
@@ -671,7 +805,7 @@ async function confirmarCancelacionPedido() {
     <button v-if="puedeRegistrarPago && !formularioPagoAbierto" type="button" @click="abrirFormularioPago" :disabled="enviandoCotizacion || procesandoPago || guardandoFecha" class="bg-pink-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">+ Registrar pago</button>
     <form v-if="formularioPagoAbierto" @submit.prevent="guardarPago" class="space-y-3">
         <fieldset :disabled="enviandoCotizacion || procesandoPago || guardandoFecha" class="grid sm:grid-cols-2 gap-3">
-            <label class="text-sm">Cuota (opcional)<select v-model="formularioPago.cuota_id" class="block w-full border rounded-lg p-2"><option value="">Pago general del pedido</option><option v-for="c in cuotasDisponibles" :key="c.id" :value="c.id">Cuota {{ c.numero_cuota }} — {{ moneda(c.disponible) }}</option></select></label>
+            <label v-if="!finanzas?.plan_cliente && finanzas?.cuotas?.length" class="text-sm">Cuota (opcional)<select v-model="formularioPago.cuota_id" class="block w-full border rounded-lg p-2"><option value="">Pago general del pedido</option><option v-for="c in cuotasDisponibles" :key="c.id" :value="c.id">Cuota {{ c.numero_cuota }} — {{ moneda(c.disponible) }}</option></select></label>
             <label class="text-sm">Monto (L)<input v-model="formularioPago.monto" type="number" min="0.01" :max="limitePago" step="0.01" required class="block w-full border rounded-lg p-2"/><span class="text-xs text-gray-500">Máximo: {{ moneda(limitePago) }}</span></label>
             <label class="text-sm">Método de pago<select v-model="formularioPago.metodo_pago" class="block w-full border rounded-lg p-2"><option value="transferencia">Transferencia bancaria</option><option value="efectivo">Efectivo</option></select></label>
             <label class="text-sm">Fecha de pago<input v-model="formularioPago.fecha_pago" type="date" :max="hoyPago()" required class="block w-full border rounded-lg p-2"/></label>
@@ -682,7 +816,7 @@ async function confirmarCancelacionPedido() {
         <div class="flex flex-wrap gap-2"><button type="submit" :disabled="enviandoCotizacion || procesandoPago || guardandoFecha" class="bg-pink-600 text-white rounded-xl px-4 py-2 disabled:opacity-50">{{ procesandoPago ? 'Guardando...' : 'Registrar pago' }}</button><button type="button" :disabled="procesandoPago" @click="formularioPagoAbierto = false" class="border rounded-xl px-4 py-2">Cancelar</button></div>
     </form>
 </section>
-<h3 class="font-bold">Pagos registrados</h3><div v-for="p in finanzas.pagos || []" :key="p.id" class="flex justify-between gap-2 border-b border-pink-100 pb-3 text-sm"><div><p>{{ p.metodo_pago || p.metodo || 'Pago' }} · {{ fecha(p.fecha_pago) }}</p><p :class="claseEstadoPago(p.estado)">{{ nombreEstadoPago(p.estado) }}</p><p v-if="p.referencia" class="text-xs text-gray-500">Referencia: {{ p.referencia }}</p><div v-if="p.estado === 'pendiente_verificacion'" class="flex flex-wrap gap-2 mt-2"><button type="button" @click="solicitarConfirmacion(p,true)" :disabled="enviandoCotizacion || procesandoPago || guardandoFecha || bloqueaPago" class="bg-green-100 text-green-800 rounded-lg px-3 py-2 disabled:opacity-50">Confirmar</button><button type="button" @click="solicitarConfirmacion(p,false)" :disabled="enviandoCotizacion || procesandoPago || guardandoFecha" class="bg-red-100 text-red-800 rounded-lg px-3 py-2 disabled:opacity-50">Rechazar</button></div></div><div class="text-right space-y-2"><strong>{{ moneda(p.monto) }}</strong><div><button v-if="p.comprobante" type="button" @click="descargarComprobante(p)" :disabled="descargando !== null" class="inline-flex items-center gap-1 text-pink-600 hover:text-pink-800 disabled:opacity-50 whitespace-nowrap"><LoaderCircle v-if="descargando === p.id" :size="16" class="animate-spin"/><Download v-else :size="16"/> {{ descargando === p.id ? 'Descargando...' : 'Descargar' }}</button><span v-else class="text-gray-500 text-xs">Sin comprobante</span></div></div></div><p v-if="errorDescarga" role="alert" class="text-sm text-red-600 mt-2">{{ errorDescarga }}</p><p v-if="!finanzas.pagos?.length" class="text-gray-500 text-sm">Sin pagos registrados.</p>
+<h3 tabindex="-1" id="pagos-aviso" class="font-bold">Pagos registrados</h3><div v-for="p in finanzas.pagos || []" tabindex="-1" :id="'abono-aviso-' + p.id"  :key="p.id" class="flex justify-between gap-2 border-b border-pink-100 pb-3 text-sm"><div><p>{{ p.metodo_pago || p.metodo || 'Pago' }} · {{ fecha(p.fecha_pago) }}</p><p :class="claseEstadoPago(p.estado)">{{ nombreEstadoPago(p.estado) }}</p><p v-if="p.referencia" class="text-xs text-gray-500">Referencia: {{ p.referencia }}</p><p v-if="p.estado === 'rechazado'" class="motivo-yoly"><strong>Motivo:</strong> {{ p.motivo_rechazo || 'Sin motivo registrado.' }}</p><div v-if="p.estado === 'pendiente_verificacion'" class="flex flex-wrap gap-2 mt-2"><button type="button" @click="solicitarConfirmacion(p,true)" :disabled="enviandoCotizacion || procesandoPago || guardandoFecha || bloqueaPago" class="bg-green-100 text-green-800 rounded-lg px-3 py-2 disabled:opacity-50">Confirmar</button><button type="button" @click="solicitarConfirmacion(p,false)" :disabled="enviandoCotizacion || procesandoPago || guardandoFecha" class="bg-red-100 text-red-800 rounded-lg px-3 py-2 disabled:opacity-50">Rechazar</button></div></div><div class="text-right space-y-2"><strong>{{ moneda(p.monto) }}</strong><div><button v-if="p.comprobante" type="button" @click="descargarComprobante(p)" :disabled="descargando !== null" class="inline-flex items-center gap-1 text-pink-600 hover:text-pink-800 disabled:opacity-50 whitespace-nowrap"><LoaderCircle v-if="descargando === p.id" :size="16" class="animate-spin"/><Download v-else :size="16"/> {{ descargando === p.id ? 'Descargando...' : 'Descargar transferencia' }}</button><span v-else class="text-gray-500 text-xs">Sin archivo adjunto</span><ReciboPago v-if="p.estado === 'confirmado'" :key="p.id" :pago-id="p.id" /></div></div></div><p v-if="errorDescarga" role="alert" class="text-sm text-red-600 mt-2">{{ errorDescarga }}</p><p v-if="!finanzas.pagos?.length" class="text-gray-500 text-sm">Sin pagos registrados.</p>
                         </template>
                     </template>
                     <button @click="cerrar" :disabled="enviandoCotizacion || procesandoPago || guardandoFecha" class="w-full bg-pink-500 hover:bg-pink-600 text-white rounded-xl py-3 font-medium">Cerrar</button>
@@ -695,7 +829,13 @@ async function confirmarCancelacionPedido() {
                     <p class="text-gray-500">Pago #{{ confirmacionPago.pago.id }}</p>
                     <p class="bg-pink-50 rounded-xl p-4 text-2xl font-bold text-pink-600">{{ moneda(confirmacionPago.pago.monto) }}</p>
                     <p class="text-sm text-gray-600">{{ confirmacionPago.confirmar ? 'Se actualizará el saldo del pedido.' : 'El pago no se aplicará al saldo.' }}</p>
-                    <div class="flex gap-3"><button type="button" autofocus @click.stop="cancelarConfirmacion" class="flex-1 border rounded-xl p-3">Cancelar</button><button type="button" @click.stop="aceptarConfirmacion" class="flex-1 bg-pink-600 text-white rounded-xl p-3">{{ confirmacionPago.confirmar ? 'Confirmar' : 'Rechazar' }}</button></div>
+                    <div v-if="!confirmacionPago.confirmar" class="campo-motivo">
+                        <label for="motivo-rechazo">Motivo del rechazo (obligatorio)</label>
+                        <textarea id="motivo-rechazo" v-model="confirmacionPago.motivo" maxlength="500"
+                            rows="3" required placeholder="Ejemplo: El monto de la transferencia no se distingue. Enviá una foto más clara."></textarea>
+                        <small>El cliente verá este mensaje en Mis pedidos. {{ confirmacionPago.motivo.length }}/500</small>
+                    </div>
+                    <div class="flex gap-3"><button type="button" autofocus @click.stop="cancelarConfirmacion" class="flex-1 border rounded-xl p-3">Cancelar</button><button type="button" :disabled="procesandoPago || (!confirmacionPago.confirmar && !confirmacionPago.motivo.trim())" @click.stop="aceptarConfirmacion" class="flex-1 bg-pink-600 text-white rounded-xl p-3">{{ confirmacionPago.confirmar ? 'Confirmar' : 'Rechazar' }}</button></div>
                 </section>
             </div>
         </Teleport>
@@ -835,4 +975,130 @@ async function confirmarCancelacionPedido() {
 
         </div>
     </main>
+
+    <Teleport to="body">
+        <dialog ref="dialogoEstado" class="confirmar-yoly" aria-labelledby="titulo-estado"
+            aria-describedby="texto-estado" @cancel.prevent="volverEstado" @click.self="volverEstado">
+            <div class="contenido-estado">
+                <div class="sello-estado"><Truck :size="26" aria-hidden="true"/></div>
+                <p class="marca-estado">Tienda Yoly · Pedido #{{ cambioPendiente?.id }}</p>
+                <h2 id="titulo-estado">{{ cambioPendiente?.destino === 'entregado' ? '¿Confirmás la entrega?' : '¿Actualizás el pedido?' }}</h2>
+                <p id="texto-estado" v-if="cambioPendiente?.destino === 'entregado'">
+                    Confirmá solo si <strong>{{ detalle ? nombreCliente(detalle) : 'el cliente' }}</strong>
+                    ya recibió el pedido. Este cambio es definitivo.
+                    <strong v-if="detalle?.tipo_pedido === 'normal' && Number(finanzas?.saldo_pendiente) > 0" class="block mt-3 rounded-xl bg-amber-50 p-3 text-amber-900">
+                        Entrega con saldo pendiente de {{ moneda(finanzas.saldo_pendiente) }}.
+                        La entrega no registra un pago. Podrás seguir confirmando abonos.
+                    </strong>
+                </p>
+                <p id="texto-estado" v-else>
+                    El pedido pasará a <strong>{{ nombreEstado(cambioPendiente?.destino) }}</strong>.
+                    El cliente verá el nuevo estado al consultar su pedido.
+                </p>
+                <div class="acciones-estado">
+                    <button type="button" autofocus @click="volverEstado">Volver</button>
+                    <button type="button" :disabled="ocupadoEstado || !paso || !!paso.bloqueo" @click="confirmarEstado">
+                        {{ cambioPendiente?.destino === 'entregado' ? 'Confirmar entrega' : 'Confirmar cambio' }}
+                    </button>
+                </div>
+            </div>
+        </dialog>
+    </Teleport>
 </template>
+<style scoped>
+@import url('https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,600;1,600&display=swap');
+
+main, [role="dialog"], [role="alertdialog"] {
+    background: #fff5fa;
+    color: #432337;
+    font-variant-numeric: tabular-nums;
+}
+main h1, main h2, [role="dialog"] h2, [role="alertdialog"] h2 {
+    font-family: 'Bodoni Moda', Georgia, serif;
+    font-weight: 600;
+    color: #61203e;
+    line-height: 1.22;
+}
+main h1 {font-size:clamp(34px,4vw,48px)}
+main h2, [role="dialog"] h2, [role="alertdialog"] h2 {font-size:clamp(21px,2vw,27px)}
+[role="dialog"] h2 span {font-style:italic;color:#af1256}
+[role="dialog"] h3 {color:#6e234b}
+.text-gray-500, .text-gray-400 {color:#705769}
+main article, main section, [role="dialog"] > section {
+    border-color:#f2cfe1;
+    box-shadow:0 4px 14px #61203e09;
+}
+main article {background:#fce4ef}
+main article:nth-child(3n+2) {background:#f1e8fc;border-color:#e0ccf6}
+main article:nth-child(3n+3) {background:#ffebe6;border-color:#f3d4cb}
+main article p:last-child {color:#601e41}
+main article:nth-child(3n+2) p:last-child {color:#65368c}
+main article:nth-child(3n+2) :deep(svg) {color:#7a409d}
+main article:nth-child(3n+3) :deep(svg) {color:#af404a}
+main section {background:#fffafd}
+main label, select, [role="dialog"] input, textarea {background:white;border-color:#e4bcd2}
+main thead {background:#f9d9e9;color:#661638}
+main tbody tr {background:white;border-color:#f5dce9}
+main tbody tr:nth-child(even) {background:#fbf5ff}
+main tbody tr:hover {background:#ffe5f1}
+main td:nth-child(6) {color:#97154d;font-weight:600}
+[role="dialog"] > .grid.bg-pink-50 {background:#fbe1ee;color:#54213b}
+[role="dialog"] > section {background:#fffdfd}
+[role="dialog"] > section:first-of-type {background:#f2eaff;border-color:#dfcdf4}
+[role="dialog"] > header {border-bottom:1px solid #edcada;padding-bottom:14px}
+.text-pink-600 {color:#ae1155}
+button.bg-pink-500, button.bg-pink-600 {background:#ba135b;color:white}
+button.bg-pink-500:hover:enabled, button.bg-pink-600:hover:enabled {background:#911047}
+button:disabled {cursor:not-allowed}
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline:2px solid #93215c;outline-offset:2px;
+}
+
+.confirmar-yoly {position:fixed;inset:0;margin:auto;padding:0;width:min(430px,92vw);max-height:90dvh;overflow:auto;background:#fff8fc;color:#56374a;border:1px solid #f7cfe2;border-radius:22px;box-shadow:0 20px 65px #43182c35}
+.confirmar-yoly::backdrop {background:rgba(50,20,42,.48);backdrop-filter:blur(3px)}
+.contenido-estado {padding:28px 24px 24px;text-align:center;font-size:15px;line-height:1.6}
+.sello-estado {display:grid;place-items:center;margin:0 auto 14px;width:52px;height:52px;border-radius:50%;background:#f1e4ff;color:#872e85}
+.marca-estado {font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:#9d174d;font-weight:600}
+.confirmar-yoly h2 {font:600 28px/1.2 'Bodoni Moda',Georgia,serif;color:#60213f;margin:9px 0 12px}
+.acciones-estado {display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.acciones-estado button {flex:1 0 auto;padding:11px 14px;font-size:14px;font-weight:600;border-radius:12px;color:#9d174d;border:1px solid #e5a3c1;background:white;cursor:pointer}
+.acciones-estado button:last-child {color:white;background:#b71359;border-color:#b71359}
+.acciones-estado button:hover {background:#fce7f3}
+.acciones-estado button:last-child:hover {background:#911047}
+.acciones-estado button:disabled {opacity:.55;cursor:not-allowed}
+[aria-labelledby="titulo-confirmacion"] {max-height:90dvh;overflow-y:auto}
+[aria-labelledby="titulo-confirmacion"] button:disabled {opacity:.5;cursor:not-allowed}
+.campo-motivo {text-align:left;color:#64213f;font-size:14px}
+.campo-motivo textarea {display:block;box-sizing:border-box;width:100%;margin:6px 0;padding:10px;border:1px solid #d9a2bf;border-radius:12px;resize:vertical}
+.motivo-yoly {overflow-wrap:anywhere;white-space:pre-wrap;background:#fff1f2;color:#982040;padding:10px;border-radius:10px;margin-top:6px}
+
+@media screen and (max-width:1023px){
+.lista-yoly table,.lista-yoly tbody{display:block;width:100%;min-width:0;white-space:normal}
+.lista-yoly thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+.lista-yoly tbody{padding:.65rem;background:#fcebf3;border-radius:1rem}
+.lista-yoly tbody tr:nth-child(n){display:block;border-radius:1rem;border:1px solid #efd3e0;background:white;padding:.85rem}
+.lista-yoly tr+tr{margin-top:.75rem}
+.lista-yoly tbody td{display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);gap:.5rem;text-align:right;align-items:center;overflow-wrap:anywhere;white-space:normal;padding:.55rem 0;border:0;font-size:.9rem}
+.lista-yoly td::before{content:attr(data-label);color:#735261;font-size:.81rem;font-weight:500;text-align:left}
+.lista-yoly tbody td:first-child{color:#661d40;font-weight:700;border-bottom:1px solid #f2dbe6;padding-top:.15rem}
+.lista-yoly td>span{justify-self:end;max-width:100%;text-align:center}
+.lista-yoly tbody td:last-child{border-top:1px solid #f2dbe6;padding-bottom:.1rem}
+}
+
+main a.inline-flex.text-pink-600{color:#941047;font-weight:600;text-decoration:none;min-height:44px}
+main a.inline-flex.text-pink-600:hover{color:#c31964}
+main a.inline-flex.text-pink-600:active{color:#641034}
+main h1{font-size:clamp(1.9rem,4vw,2.9rem)}
+main article.bg-white.rounded-2xl:nth-child(3n+1){background:#fbe2ed}
+main article.bg-white.rounded-2xl:nth-child(3n+2){background:#def5eb}
+main article.bg-white.rounded-2xl:nth-child(3n){background:#efe8fd}
+.lista-yoly thead{background:#efe8fd;color:#542038}
+@media screen and (max-width:1023px){
+.lista-yoly tbody td:first-child{display:flex;justify-content:space-between;flex-wrap:wrap;gap:.4rem}
+.lista-yoly tbody td:first-child::before,.lista-yoly tbody td:last-child::before{display:none}
+.lista-yoly tbody td:last-child{display:block}
+.lista-yoly td button{min-height:44px;justify-content:center;width:100%;background:#99134d;color:white;border-radius:.8rem;font-weight:600}
+.lista-yoly td button:hover{background:#80103f}
+main article.bg-white.rounded-2xl{min-width:0;overflow-wrap:anywhere;padding:.85rem}
+}
+</style>

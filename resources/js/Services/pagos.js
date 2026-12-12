@@ -1,4 +1,3 @@
-
 import api from './auth.js';
 
 // LISTAR PAGOS
@@ -49,7 +48,10 @@ export async function confirmarPago(id) {
 }
 
 // RECHAZAR PAGO (ADMIN)
-export async function rechazarPago(id) {
-    const respuesta = await api.put(`/pagos/${id}/rechazar`);
+export async function rechazarPago(id, motivo) {
+    const respuesta = await api.put(`/pagos/${id}/rechazar`, {
+        motivo_rechazo: motivo.trim()
+    });
+
     return respuesta.data;
 }

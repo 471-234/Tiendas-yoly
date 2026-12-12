@@ -171,3 +171,19 @@ export const aceptarTerminosAnticipo = async (id, version) => {
 
     return respuesta.data;
 };
+
+// ======================================
+// ACTUALIZAR ESTADO DEL PEDIDO
+// ======================================
+
+export async function actualizarEstadoPedido(id, estado) {
+
+    const respuesta = await api.put(
+        `/pedidos/${id}`,
+        {
+            estado: estado
+        }
+    );
+
+    return respuesta.data;
+}

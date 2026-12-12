@@ -1,5 +1,12 @@
 
 <script setup>
+import {ref as valorMarca,onMounted as montarMarca} from 'vue'
+import apiMarca from '../Services/auth.js'
+const marcaLocal=valorMarca({nombre:'Tienda Yoly',logo:'/imagenes/logo-yoly.png',eslogan:'Moda y mucho más'})
+montarMarca(async()=>{
+ try{marcaLocal.value=(await apiMarca.get('/negocio')).data}catch{ /* Mantener la marca original sin bloquear el formulario */ }
+})
+
 import { ref, computed, onBeforeUnmount } from 'vue';
 import { usuario, token } from '../Services/auth.js';
 import { crearPedido } from '../Services/pedidos.js';
@@ -233,7 +240,7 @@ const enviarSolicitud = async () => {
                 role="dialog"
                 aria-modal="true"
                 aria-label="Pedido personalizado"
-                class="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-xl"
+                class="especial bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-xl"
             >
 
                 <!-- ENCABEZADO -->
@@ -257,7 +264,7 @@ const enviarSolicitud = async () => {
                             </h2>
 
                             <p class="text-sm text-gray-500">
-                                Tienda Yoly
+                                {{marcaLocal.nombre}}
                             </p>
 
                         </div>
@@ -349,9 +356,7 @@ const enviarSolicitud = async () => {
                         </h3>
 
                         <p class="text-sm text-gray-600 mt-2">
-                            Contanos qué producto necesitás.
-                            Revisaremos tu solicitud antes
-                            de confirmar el precio.
+                            Describí el producto y te enviaremos una cotización.
                         </p>
 
                     </div>
@@ -364,12 +369,12 @@ const enviarSolicitud = async () => {
 
                     <div>
 
-                        <label class="block text-sm font-medium mb-2">
+                        <label for="especial-nombre_producto" class="block text-sm font-medium mb-2">
                             Nombre del producto *
                         </label>
 
                         <input
-                            v-model="producto.nombre_producto"
+                            id="especial-nombre_producto" v-model="producto.nombre_producto"
                             required
                             maxlength="255"
                             placeholder="Ej. Vestido personalizado"
@@ -380,12 +385,12 @@ const enviarSolicitud = async () => {
 
                     <div>
 
-                        <label class="block text-sm font-medium mb-2">
+                        <label for="especial-descripcion" class="block text-sm font-medium mb-2">
                             Descripción *
                         </label>
 
                         <textarea
-                            v-model="producto.descripcion"
+                            id="especial-descripcion" v-model="producto.descripcion"
                             required
                             maxlength="3000"
                             rows="4"
@@ -397,12 +402,12 @@ const enviarSolicitud = async () => {
 
                     <div>
 
-                        <label class="block text-sm font-medium mb-2">
+                        <label for="especial-cantidad" class="block text-sm font-medium mb-2">
                             Cantidad *
                         </label>
 
                         <input
-                            v-model.number="producto.cantidad"
+                            id="especial-cantidad" v-model.number="producto.cantidad"
                             type="number"
                             min="1"
                             step="1"
@@ -537,12 +542,12 @@ const enviarSolicitud = async () => {
 
                     <div>
 
-                        <label class="block text-sm font-medium mb-2">
+                        <label for="especial-enlace_referencia" class="block text-sm font-medium mb-2">
                             Enlace de referencia (opcional)
                         </label>
 
                         <input
-                            v-model="producto.enlace_referencia"
+                            id="especial-enlace_referencia" v-model="producto.enlace_referencia"
                             type="url"
                             maxlength="2000"
                             placeholder="https://..."
@@ -633,11 +638,7 @@ const enviarSolicitud = async () => {
                         </h3>
 
                         <p class="text-sm text-gray-600 mt-2">
-                            No necesitás realizar ningún pago
-                            al enviar esta solicitud. Primero
-                            recibirás una cotización y, si la
-                            aceptás, se solicitará un anticipo
-                            del 50 %.
+                            Enviar la solicitud es gratis. Si aceptás la cotización, deberás pagar un anticipo del 50 %.
                         </p>
 
                     </div>
@@ -680,3 +681,26 @@ const enviarSolicitud = async () => {
     </Teleport>
 
 </template>
+
+<style scoped>
+.especial{background:#fff7fb;color:#51213b;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cf91b0 transparent;overflow-wrap:anywhere}
+.especial>div:first-child{position:sticky;top:0;z-index:5;background:#fce7f1;border-color:#efc8dc}
+.especial h2{font:bold 23px Georgia;color:#62203e}
+.especial button{min-height:44px}
+.especial button[aria-label]{min-width:44px;color:#8a164a}
+.especial form>div.bg-pink-50{background:#f2e9fc}
+.especial form>div.bg-purple-50{background:#f9e3ef}
+.especial form>h3{color:#60213c;font:bold 20px Georgia}
+.especial input:not([type=file]),.especial textarea{font-size:16px;min-width:0;border:1px solid #dfb8cb;background:#fff1f7;border-radius:13px}
+.especial input:focus,.especial textarea:focus{outline:2px solid #a0134d;outline-offset:2px}
+.especial button[type=submit]{background:#98114a}
+.especial button.border-dashed{background:#fae7f2;border-color:#bd6794;color:#8b1949}
+@media(max-width:640px){
+.especial{max-height:94dvh}
+.especial>div:first-child{padding:10px 12px}
+.especial>div:first-child>div{gap:8px}
+.especial h2{font-size:20px}
+.especial form{padding:16px 15px calc(20px + env(safe-area-inset-bottom))}
+.especial form .grid{grid-template-columns:minmax(0,1fr)}
+}
+</style>

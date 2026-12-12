@@ -280,12 +280,56 @@ async function eliminar(red) {
 }
 
 onMounted(cargarRedes);
+import negocioApi from '../Services/auth.js'
+import {Store,Tag,Phone,Mail,MapPin,Clock,UserRound,CreditCard,Hash,Save,CheckCircle,PauseCircle,Settings, Landmark, PlusCircle} from 'lucide-vue-next'
+const seccion=ref('Negocio'), ficha=ref(null), ocupada=ref(false), falloFicha=ref(''), exitoFicha=ref('')
+const archivo=ref(null), previo=ref(''), restaurar=ref(false), leyendo=ref(false)
+const simbolos={nombre:Store,eslogan:Tag,telefono:Phone,whatsapp:MessageCircle,correo:Mail,direccion:MapPin,horario:Clock}
+const campos=[['nombre','Nombre de la tienda',60],['eslogan','Eslogan',120],['telefono','Teléfono',25],['whatsapp','WhatsApp con código de país',15],['correo','Correo de contacto',150],['direccion','Dirección',300],['horario','Horario de atención',300]]
+async function cargarFicha(){
+ falloFicha.value=''
+ try{ficha.value=(await negocioApi.get('/admin/negocio')).data}
+ catch{falloFicha.value='No se pudo cargar la configuración. Revisá la conexión y las rutas.'}
+}
+onMounted(cargarFicha)
+function elegirLogo(e){
+ const file=e.target.files[0]
+ if(!file)return
+ e.target.value=''
+ exitoFicha.value='';falloFicha.value=''
+ if(file.type!=='image/png'||file.size>1048576){falloFicha.value='Elegí un PNG de hasta 1 MB.';return}
+ leyendo.value=true
+ const r=new FileReader()
+ r.onerror=()=>{leyendo.value=false;falloFicha.value='No se pudo leer el archivo.'}
+ r.onload=()=>{
+  const img=new Image()
+  img.onerror=()=>{leyendo.value=false;falloFicha.value='La imagen no es válida.'}
+  img.onload=()=>{
+   leyendo.value=false
+   if(img.width>1600||img.height>1600){falloFicha.value='El logo debe medir como máximo 1600 × 1600 px.';return}
+   previo.value=r.result;restaurar.value=false
+  }
+  img.src=r.result
+ }
+ r.readAsDataURL(file)
+}
+async function guardarFicha(){
+ if(ocupada.value||leyendo.value)return
+ ocupada.value=true;falloFicha.value='';exitoFicha.value=''
+ try{
+  const {logo,...datos}=ficha.value
+  const r=await negocioApi.put('/admin/negocio',{...datos,restaurar:restaurar.value,imagen:previo.value.split(',')[1]||null})
+  ficha.value=r.data;previo.value='';restaurar.value=false
+  exitoFicha.value='Cambios guardados. Actualizá la tienda para verlos.'
+ }catch(e){falloFicha.value=Object.values(e.response?.data?.errors||{}).flat()[0]||e.response?.data?.message||'No se pudo guardar.'}
+ finally{ocupada.value=false}
+}
 </script>
 
 <template>
     <div class="min-h-screen bg-pink-50 p-4 md:p-8">
 
-        <div class="max-w-6xl mx-auto">
+        <div class="max-w-6xl mx-auto marco">
 
             <!-- Volver al panel -->
             <RouterLink
@@ -294,19 +338,55 @@ onMounted(cargarRedes);
                        text-pink-600 hover:text-pink-800 mb-6"
             >
                 <ArrowLeft :size="20" />
-                Volver al inicio
+                Volver al panel
             </RouterLink>
 
-            <!-- Encabezado -->
+<div class="ajustes">
+<h1>Configuración</h1>
+<nav><button v-for="(t,i) in ['Negocio','Cuentas bancarias','Redes sociales']" :key="t" :aria-pressed="seccion===t" @click="seccion=t"><component :is="[Settings,Landmark,Share2][i]" :size="18"/>{{t}}</button></nav>
+<div v-show="seccion!=='Redes sociales'">
+<form v-if="ficha" @submit.prevent="guardarFicha" @input="exitoFicha=''" @invalid.capture="seccion=$event.target.closest('[data-banco]')?'Cuentas bancarias':'Negocio'">
+<fieldset :disabled="ocupada||leyendo">
+<div v-show="seccion==='Negocio'">
+<section class="identidad">
+<img :src="previo||(restaurar?'/imagenes/logo-yoly.png':ficha.logo)" alt="Vista previa del logo">
+<div><h2>Logo de la tienda</h2><p>PNG de hasta 1 MB · Máximo 1600 × 1600 px.</p>
+<div class="acciones"><input hidden ref="archivo" type="file" accept="image/png" @change="elegirLogo"><button type="button" @click="archivo.click()">Elegir imagen</button><button type="button" @click="previo='';restaurar=true;exitoFicha=''">Usar logo original</button></div></div>
+</section>
+<section><h2>Información pública</h2><div class="campos">
+<label v-for="[k,t,m] in campos" :key="k" :class="{ancho:k==='correo'}"><span><component :is="simbolos[k]" :size="17"/>{{t}}</span>
+<textarea v-if="m===300" v-model="ficha[k]" :maxlength="m" rows="2"></textarea>
+<input v-else v-model.trim="ficha[k]" :type="k==='correo'?'email':'text'" :maxlength="m" :required="k==='nombre'" :pattern="k==='whatsapp'?'[1-9][0-9]{7,14}':undefined" :placeholder="k==='whatsapp'?'504 seguido de los 8 dígitos':undefined">
+</label></div></section></div>
+<section v-show="seccion==='Cuentas bancarias'" data-banco>
+<h2>Cuentas para transferencias</h2>
+<p>Los clientes verán estas cuentas al registrar una transferencia.</p>
+<div v-for="(c,i) in ficha.cuentas" :key="i" class="banco">
+<h3>Cuenta {{i+1}}</h3>
+<div class="campos"><label><span><Landmark :size="17"/>Banco</span><input v-model.trim="c.banco" required maxlength="80"></label>
+<label><span><UserRound :size="17"/>Titular</span><input v-model.trim="c.titular" required maxlength="120"></label>
+<label><span><CreditCard :size="17"/>Tipo</span><select v-model="c.tipo"><option>Ahorro</option><option>Cheques</option><option>Corriente</option></select></label>
+<label><span><Hash :size="17"/>Número de cuenta</span><input v-model="c.numero" required maxlength="34" inputmode="numeric"></label></div>
+<button type="button" @click="ficha.cuentas.splice(i,1);exitoFicha=''" class="quitar"><Trash2 :size="16"/>Quitar cuenta</button></div>
+<button type="button" :disabled="ficha.cuentas.length>=10" @click="ficha.cuentas.push({banco:'',titular:'',tipo:'Ahorro',numero:''});exitoFicha=''"><PlusCircle :size="18"/>Agregar cuenta</button>
+</section>
+<button class="guardar"><Save :size="18"/>{{ocupada?'Guardando…':'Guardar cambios'}}</button>
+</fieldset></form>
+<p v-else-if="!falloFicha">Cargando configuración…</p>
+<p v-if="falloFicha" role="alert">{{falloFicha}} <button v-if="!ficha" @click="cargarFicha">Reintentar</button></p>
+<p v-if="exitoFicha" role="status">{{exitoFicha}}</p>
+</div></div>
+<div class="social" v-show="seccion==='Redes sociales'">
+
             <div class="flex flex-col sm:flex-row
                         sm:items-center justify-between gap-4 mb-6">
 
                 <div>
-                    <h1 class="text-3xl font-bold text-gray-800
+                    <h2 class="text-3xl font-bold text-gray-800
                                flex items-center gap-3">
                         <Share2 class="text-pink-600" />
                         Redes sociales
-                    </h1>
+                    </h2>
 
                     <p class="text-gray-500 mt-2">
                         Administrá los medios de contacto de tu tienda.
@@ -325,24 +405,24 @@ onMounted(cargarRedes);
             </div>
 
             <!-- Contadores -->
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+            <div class="indicadores grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
 
                 <div class="bg-white rounded-xl p-5 shadow-sm">
-                    <p class="text-gray-500">Total de redes</p>
+                    <p class="text-gray-500"><Share2 :size="19"/>Total de redes</p>
                     <p class="text-3xl font-bold text-pink-600 mt-2">
                         {{ totalRedes }}
                     </p>
                 </div>
 
                 <div class="bg-white rounded-xl p-5 shadow-sm">
-                    <p class="text-gray-500">Redes activas</p>
+                    <p class="text-gray-500"><CheckCircle :size="19"/>Redes activas</p>
                     <p class="text-3xl font-bold text-green-600 mt-2">
                         {{ redesActivas }}
                     </p>
                 </div>
 
                 <div class="bg-white rounded-xl p-5 shadow-sm">
-                    <p class="text-gray-500">Redes inactivas</p>
+                    <p class="text-gray-500"><PauseCircle :size="19"/>Redes inactivas</p>
                     <p class="text-3xl font-bold text-gray-500 mt-2">
                         {{ redesInactivas }}
                     </p>
@@ -513,6 +593,7 @@ onMounted(cargarRedes);
         </div>
 
         <!-- Modal -->
+        </div>
         <Teleport to="body">
 
             <div
@@ -526,7 +607,7 @@ onMounted(cargarRedes);
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="titulo-red"
-                    class="bg-white rounded-2xl w-full max-w-lg
+                    class="bg-[#fff5fa] rounded-2xl w-full max-w-lg
                            p-6 shadow-xl max-h-[90vh] overflow-y-auto"
                 >
 
@@ -713,3 +794,72 @@ onMounted(cargarRedes);
 
     </div>
 </template>
+<style scoped>
+.ajustes{color:#512038;max-width:980px;margin:auto}
+.ajustes h1,.ajustes h2{font:bold clamp(30px,4vw,44px) Georgia,serif}
+.ajustes h2{font-size:24px;margin-bottom:10px}
+.ajustes nav,.acciones,.identidad{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.ajustes nav{margin:20px 0}
+.ajustes button{display:inline-flex;align-items:center;gap:7px;font-weight:600;padding:11px 15px;border-radius:14px;background:#f9dceb;color:#851348;margin-top:10px}
+.ajustes button[aria-pressed=true],.ajustes .guardar{background:#99124d;color:white}
+.ajustes button:disabled{opacity:.6}
+.ajustes fieldset{min-width:0}
+.ajustes section{background:#fcebf3;padding:22px;border-radius:21px;border:1px solid #efd2e2;margin-bottom:15px}
+.ajustes .identidad,.ajustes [data-banco]{background:#f1eafd}
+.identidad img{width:min(240px,100%);height:98px;object-fit:contain}
+.identidad>div{flex:1 1 280px}
+.campos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin-top:16px}
+.campos label,.banco h3{font-weight:600}
+.campos input,.campos select,.campos textarea{display:block;width:100%;margin-top:6px;padding:11px;border-radius:12px;background:#fff8fb;border:1px solid #dbbace;font-weight:400}
+.banco{padding:18px 0;border-bottom:1px solid #d8c7e6}
+.ajustes p{font-size:15px;line-height:1.6}
+.ajustes [role]{padding:15px;border-radius:12px;margin-top:12px;background:#def6ee}
+.ajustes [role=alert]{background:#ffe1e6}
+
+.marco{max-width:980px}
+.campos .ancho{grid-column:1/-1}
+.campos label span,.indicadores p:first-child{display:flex;align-items:center;gap:8px;color:#602442}
+.campos svg{color:#99134e}
+.ajustes .quitar{background:transparent;color:#a22348;padding-left:0}
+.ajustes .guardar{margin:0 0 12px auto;display:flex;justify-content:center}
+.banco{background:#fbf4fc;border:1px solid #e4cde2;border-radius:16px;padding:18px;margin:16px 0}
+.social h2{color:#512038;font:bold 24px Georgia,serif}
+.social .bg-white{background:#fcebf3;border-radius:18px;border:1px solid #edd4df;box-shadow:none}
+.social input.bg-white{background:#fff6fa}
+.social .indicadores>div:nth-child(2){background:#e2f5ec}
+.social .indicadores>div:nth-child(3){background:#f0eafa}
+.social .bg-pink-600{background:#99124d}
+.social .text-pink-600{color:#971249}
+.social .text-gray-500{color:#694959}
+.social a{overflow-wrap:anywhere}
+@media(max-width:680px){
+.campos{grid-template-columns:minmax(0,1fr)}
+.ajustes section,.banco{padding:14px}
+.ajustes nav{gap:6px}
+.ajustes nav button{font-size:13px;padding:10px;margin:0}
+.ajustes .guardar{width:100%}
+.identidad img{margin:auto}
+.acciones{gap:6px}
+.acciones button{font-size:13px;padding:10px}
+}
+
+.marco>a.inline-flex{min-height:44px;color:#941047;text-decoration:none;font-weight:600}
+.marco>a.inline-flex:hover{color:#c31964}
+.marco>a.inline-flex:active{color:#641034}
+.ajustes fieldset,.ajustes .campos label{min-width:0}
+.ajustes .campos input,.ajustes .campos select,.ajustes .campos textarea{max-width:100%;min-width:0}
+.ajustes .banco h3{font-weight:700;color:#661d40}
+@media(max-width:680px){
+.ajustes nav{display:flex;flex-wrap:wrap}
+.ajustes nav button,.ajustes .acciones button,.ajustes [data-banco] button{min-height:44px}
+.ajustes [data-banco]>button,.ajustes .banco .quitar{display:flex;width:100%;justify-content:center;padding:10px}
+.ajustes .banco .quitar{background:#ffe4ea}
+.social .indicadores{grid-template-columns:1fr;gap:10px;margin-bottom:1rem}
+.social .indicadores>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:.85rem 1rem}
+.social .indicadores p:last-child{margin:0;font-size:1.45rem;line-height:1.3;color:#901348}
+.social .indicadores>div:nth-child(2) p{color:#116345}
+.social .indicadores>div:nth-child(3) p{color:#65369d}
+.social a.truncate{white-space:normal;overflow-wrap:anywhere}
+.social button[title]{min-height:44px;min-width:44px}
+}
+</style>
